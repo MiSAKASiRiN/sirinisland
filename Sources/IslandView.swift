@@ -4,8 +4,12 @@ import SwiftUI
 let honey = Color(red: 1, green: 0.74, blue: 0.39)
 private let muted = Color(white: 0.63)
 
-struct Orbit: View {
+struct Orbit: View, Animatable {
     var progress: Double
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
     var small = false
     var body: some View {
         Canvas { ctx, size in
@@ -48,23 +52,20 @@ struct IslandContent: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ZStack {
-                Group {
-                    switch m.tab {
-                    case .music:
-                        MusicCard(song:m.song, openingCover:m.openingCover, coverViewRevision:m.coverViewRevision,
-                                  meter:m.meter, expanded:m.panelExpanded) { m.toggleMusic?() }
-                    case .focus: focus
-                    case .shelf: shelf
-                    case .terminal: IslandTerminalPane(terminal: m.terminal, active: m.panelExpanded)
-                    case .codex: CodexQuotaCard(monitor: m.codex, expanded: m.panelExpanded)
-                    }
+            // Let the host's interpolated height position the footer, even when
+            // the departing terminal is much taller than the arriving card.
+            Color.clear.overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    card
+                        .frame(maxWidth: .infinity)
+                        .id(m.tab)
+                        .transition(IslandMotion.Surface.card.transition(reduced: reduced))
                 }
-                .id(m.tab)
-                .transition(IslandMotion.reveal(reduced:reduced))
             }
+            .clipped()
+            .animation(IslandMotion.exchange(IslandMotion.pageDuration, reduced: reduced), value: m.tab)
             HStack(spacing: 3) {
-                Group {
+                ZStack(alignment: .leading) {
                     if m.showFooterMenu {
                         HStack(spacing:3) {
                             ForEach(IslandTab.allCases, id: \.self) { tab in
@@ -72,13 +73,17 @@ struct IslandContent: View {
                                     m.selectPage(tab)
                                 } label: {
                                     HStack(spacing: 5) {
-                                        if m.tab == tab { Image(systemName: tab.symbol) }
+                                        if m.tab == tab {
+                                            Image(systemName: tab.symbol)
+                                                .transition(IslandMotion.Surface.symbol.transition(reduced: reduced))
+                                        }
                                         Text(tab.title)
                                         if tab == .shelf && !m.items.isEmpty {
                                             Text("\(m.items.count)").font(.system(size: 10).monospacedDigit())
                                         }
                                     }.font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1).padding(.horizontal, 6).frame(height: 26)
+                                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6).frame(height: 26)
                                     .background {
                                         if m.tab == tab {
                                             Capsule().fill(Color(white:0.16))
@@ -92,26 +97,42 @@ struct IslandContent: View {
                             SmallButton(icon: m.pinned ? "pin.fill" : "pin", label: m.pinned ? "取消固定" : "固定展开", active: m.pinned) {
                                 m.pinned.toggle()
                             }
-                        }.transition(IslandMotion.reveal(reduced:reduced))
+                            .rotationEffect(.degrees(m.pinned && !reduced ? -15 : 0))
+                            .animation(IslandMotion.settle(0.42, reduced: reduced), value: m.pinned)
+                        }.transition(IslandMotion.Surface.footer.transition(reduced: reduced))
                     } else {
                         LyricStrip(song: m.song, lyrics: m.lyrics, visible: m.panelExpanded, renderer: m.lyricRenderer)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .transition(IslandMotion.reveal(reduced:reduced))
+                            .transition(IslandMotion.Surface.footer.transition(reduced: reduced))
                     }
-                }.modifier(FooterOverlay(event:m.footerEvent))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(FooterOverlay(event:m.footerEvent))
                 SmallButton(icon: m.showFooterMenu ? "text.quote" : "line.3.horizontal",
                             label: m.showFooterMenu ? "显示歌词" : "显示功能菜单") {
                     m.showFooterMenu.toggle()
                 }
             }.frame(minHeight: 26)
         }.padding(.horizontal, 16).padding(.bottom, 13)
-        .animation(IslandMotion.settle(IslandMotion.resizeDuration, reduced:reduced), value: m.tab)
-        .animation(IslandMotion.settle(IslandMotion.resizeDuration, reduced:reduced), value: m.showFooterMenu)
+        .animation(IslandMotion.settle(0.52, reduced:reduced), value: m.tab)
+        .animation(IslandMotion.exchange(IslandMotion.resizeDuration, reduced:reduced), value: m.showFooterMenu)
         .animation(IslandMotion.settle(IslandMotion.resizeDuration, reduced:reduced), value: m.items.count)
         .animation(IslandMotion.settle(IslandMotion.resizeDuration, reduced:reduced), value: m.clock.phase)
         .animation(IslandMotion.settle(0.28, reduced:reduced), value: m.clock.minutes)
-        .animation(IslandMotion.curve(0.18), value: m.dragOver)
+        .animation(IslandMotion.settle(0.44, reduced:reduced), value: m.dragOver)
         .frame(maxWidth: .infinity).environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder private var card: some View {
+        switch m.tab {
+        case .music:
+            MusicCard(song:m.song, openingCover:m.openingCover, coverViewRevision:m.coverViewRevision,
+                      meter:m.meter, expanded:m.panelExpanded) { m.toggleMusic?() }
+        case .focus: focus
+        case .shelf: shelf
+        case .terminal: IslandTerminalPane(terminal: m.terminal, active: m.panelExpanded)
+        case .codex: CodexQuotaCard(monitor: m.codex, expanded: m.panelExpanded)
+        }
     }
 
     private var focus: some View {
@@ -120,9 +141,14 @@ struct IslandContent: View {
                 Orbit(progress: max(0, Double(m.remaining)/Double(m.clock.minutes*60)))
                     .frame(width: 43, height: 43)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(phaseLabel).font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                    ZStack(alignment: .leading) {
+                        Text(phaseLabel).id(m.clock.phase)
+                            .transition(IslandMotion.Surface.symbol.transition(reduced: reduced))
+                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
                     Text(m.digits).font(.system(size: 37, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(.white)
+                        .contentTransition(reduced ? .opacity : .numericText(countsDown: m.clock.phase == .running))
+                        .animation(IslandMotion.exchange(0.34, reduced: reduced), value: m.digits)
                 }
                 Spacer()
                 if m.clock.phase != .ready {
@@ -162,7 +188,10 @@ struct IslandContent: View {
             if m.items.isEmpty || m.dragOver {
                 RoundedRectangle(cornerRadius: 14).strokeBorder(honey.opacity(m.dragOver ? 0.9 : 0.27), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 VStack(spacing: 5) {
-                    Image(systemName: "tray.and.arrow.down").font(.system(size: 21, weight: .light)).foregroundStyle(honey)
+                    Image(systemName: "tray.and.arrow.down")
+                        .offset(y: m.dragOver && !reduced ? 2 : 0)
+                        .scaleEffect(m.dragOver && !reduced ? 1.1 : 1)
+                        .font(.system(size: 21, weight: .light)).foregroundStyle(honey)
                     Text(m.dragOver ? "松开以暂存" : "把文件拖到这里").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
                     Text("暂存后可拖到其他 App").font(.system(size: 11)).foregroundStyle(muted)
                 }

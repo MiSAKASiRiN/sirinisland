@@ -16,10 +16,15 @@ enum FooterEvent: Equatable {
 
     var soloDuration: TimeInterval {
         switch self {
-        case .banner: return 4
-        case .focus: return 2.5
-        default: return 1.8
+        case .banner: return 4.6
+        case .focus: return 3
+        default: return 2.2
         }
+    }
+
+    var queueDuration: TimeInterval {
+        if case .banner = self { return 2.4 }
+        return 1.7
     }
 
     var presentationID: String {
@@ -76,28 +81,38 @@ enum FooterEvent: Equatable {
 
 struct FooterOverlay: ViewModifier {
     let event: FooterEvent?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
     func body(content: Content) -> some View {
-        content.opacity(event == nil ? 1 : 0)
+        // Leave the underlying lyrics mounted so their clock keeps advancing.
+        content
+            .modifier(ExchangePose(visibility: event == nil ? 1 : 0, x: 0,
+                                   y: reduced ? 0 : -4, scale: reduced ? 1 : 0.95, reduced: reduced))
             .allowsHitTesting(event == nil)
             .accessibilityHidden(event != nil)
             .overlay {
                 if let event {
-                    switch event {
-                    case let .banner(notice):
-                        BannerReadout(notice: notice).id(event.presentationID).transition(.opacity)
-                    case .focus:
-                        Label(event.label, systemImage: event.icon)
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(event.presentationID).transition(.opacity)
-                    case let .battery(notice):
-                        BatteryReadout(notice: notice).id(event.presentationID).transition(.opacity)
-                    case .volume, .brightness: AdjustmentReadout(event:event).transition(.opacity)
-                    }
+                    readout(event)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .id(event.presentationID)
+                        .transition(IslandMotion.Surface.footer.transition(reduced: reduced))
                 }
             }
-            .animation(IslandMotion.curve(0.19),value:event?.presentationID)
+            .clipped()
+            .animation(IslandMotion.exchange(IslandMotion.footerDuration, reduced: reduced),
+                       value: event?.presentationID)
+    }
+
+    @ViewBuilder private func readout(_ event: FooterEvent) -> some View {
+        switch event {
+        case let .banner(notice): BannerReadout(notice: notice)
+        case .focus:
+            Label(event.label, systemImage: event.icon)
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        case let .battery(notice): BatteryReadout(notice: notice)
+        case .volume, .brightness: AdjustmentReadout(event: event)
+        }
     }
 }
 
@@ -139,8 +154,8 @@ private struct AdjustmentReadout: View {
                     ZStack(alignment:.leading) {
                         Capsule().fill(.white.opacity(0.22))
                         Capsule().fill(.white).frame(width:track.size.width*(revealed ? event.level : 0))
-                            .animation(IslandMotion.settle(0.30,reduced:reduced),value:event.level)
-                            .animation(IslandMotion.curve(reduced ? 0.12 : 0.24),value:revealed)
+                            .animation(IslandMotion.settle(0.34,reduced:reduced),value:event.level)
+                            .animation(IslandMotion.settle(0.54,reduced:reduced),value:revealed)
                     }.clipShape(Capsule())
                 }.frame(height:4)
                 PercentageLabel(value:event.percentage)

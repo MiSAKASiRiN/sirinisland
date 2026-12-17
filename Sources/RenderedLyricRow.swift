@@ -86,6 +86,13 @@ extension LyricCue {
         for i in words.indices {
             words[i].text = words[i].text.components(separatedBy: .newlines).joined(separator: " ")
         }
+        if words.first?.text.first?.isWhitespace == true {
+            let first = words.firstIndex { $0.text.contains { !$0.isWhitespace } } ?? words.endIndex
+            words.removeFirst(first)
+            if !words.isEmpty {
+                words[0].text = String(words[0].text.drop(while: \.isWhitespace))
+            }
+        }
         return RenderedLyricRow(
             words: words, startTime: Int((start * 1000).rounded()),
             endTime: Int((end * 1000).rounded()),

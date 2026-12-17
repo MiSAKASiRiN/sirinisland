@@ -1,4 +1,4 @@
-"""Publish identical ZIPs and advance the feeds for the selected audience."""
+"""Mirror the ZIP and DMG, then advance the ZIP-based update feeds."""
 import base64
 import hashlib
 import io
@@ -117,7 +117,8 @@ class Kodo:
         if immutable and existing is not None:
             raise ValueError(f"Versioned object already exists with different bytes: {key}")
         token = self.auth.upload_token(self.bucket, key, policy={"insertOnly": int(immutable)})
-        mime = "application/zip" if immutable else "application/rss+xml"
+        mime = {".zip": "application/zip", ".dmg": "application/x-apple-diskimage",
+                ".xml": "application/rss+xml"}[path.suffix]
         result, info = self.uploader.upload(key, file_path=str(path), mime_type=mime, up_token=token)
         if info.status_code != 200 or result.get("hash") != expected:
             raise RuntimeError(f"Kodo upload {key}: {info.status_code} or hash mismatch")
@@ -131,17 +132,20 @@ class Kodo:
 def main():
     dist = Path(os.environ["DIST"])
     package = Path(os.environ["ARCHIVE"])
+    image = Path(os.environ["DMG"])
     tag = os.environ["TAG"]
     beta = "-beta." in tag
     repo = os.environ["GITHUB_UPDATE_REPOSITORY"]
     origin = cdn_origin()
-    zip_key = f"sirinisland/releases/{tag}/{package.name}"
+    prefix = f"sirinisland/releases/{tag}"
+    zip_key = f"{prefix}/{package.name}"
+    github_prefix = f"https://github.com/{repo}/releases/download/{tag}"
     feeds = {channel: dist / channel / "appcast.xml" for channel in ("cdn", "github")}
     cdn_item, github_item = (feed_item(feeds[name].read_bytes()) for name in ("cdn", "github"))
     config = plistlib.loads((dist / "expected.plist").read_bytes())
     version = int(config["CFBundleVersion"])
     size = package.stat().st_size
-    github_zip_url = f"https://github.com/{repo}/releases/download/{tag}/{package.name}"
+    github_zip_url = f"{github_prefix}/{package.name}"
     for item, url in [(cdn_item, f"{origin}/{zip_key}"), (github_item, github_zip_url)]:
         if (item[:4] != (version, tag[1:], url, size) or item[4] != cdn_item[4]
                 or item[5] != ("beta" if beta else None)):
@@ -162,6 +166,7 @@ def main():
 
     # Persist the canonical notarized bytes first so a failed mirror can always resume.
     stage_asset(package)
+    stage_asset(image)
     api = requests.Session()
     api.headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
     repo_url = f"https://api.github.com/repos/{repo}"
@@ -193,35 +198,43 @@ def main():
     if previous_beta:
         allow_promotion(feed_item(base64.b64decode(previous_beta["content"])), github_item)
 
+    digests = {path: hashlib.sha256(path.read_bytes()).digest() for path in (package, image)}
+
+    def verify_downloads(base):
+        for path, digest in digests.items():
+            wait_for(f"{base}/{path.name}", lambda data, expected=digest: hashlib.sha256(data).digest() == expected, 180)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         github_feed_upload = pool.submit(stage_asset, feeds["github"])
-        kodo.upload(zip_key, package, immutable=True)
+        for path in digests:
+            kodo.upload(f"{prefix}/{path.name}", path, immutable=True)
         github_feed_upload.result()
-    digest = hashlib.sha256(package.read_bytes()).digest()
-    wait_for(cdn_item[2], lambda data: hashlib.sha256(data).digest() == digest, 180)
+    verify_downloads(f"{origin}/{prefix}")
 
     if release["isDraft"]:
         gh("release", "edit", tag, "--draft=false", "--latest=false" if beta else "--latest")
     # Check the published assets through the same access path as their audience.
     if public_github:
-        versioned_feed = f"https://github.com/{repo}/releases/download/{tag}/appcast.xml"
+        versioned_feed = f"{github_prefix}/appcast.xml"
         wait_for(versioned_feed if beta else config["SirinGitHubFeedURL"],
                  lambda data: data == feeds["github"].read_bytes(), 180)
-        wait_for(github_item[2], lambda data: hashlib.sha256(data).digest() == digest, 180)
+        verify_downloads(github_prefix)
         publish_github_beta_feed(api, repo_url, previous_beta, feeds["github"], tag)
         wait_for(config["SirinGitHubBetaFeedURL"], lambda data: data == feeds["github"].read_bytes(), 660)
     else:
-        mirror_zip = dist / "github-download.zip"
-        gh("release", "download", tag, "-p", package.name, "-O", mirror_zip)
-        if hashlib.sha256(mirror_zip.read_bytes()).digest() != digest:
-            raise ValueError("GitHub asset checksum mismatch")
+        for path, digest in digests.items():
+            mirror = dist / f"github-download{path.suffix}"
+            gh("release", "download", tag, "-p", path.name, "-O", mirror)
+            if hashlib.sha256(mirror.read_bytes()).digest() != digest:
+                raise ValueError(f"GitHub asset checksum mismatch: {path.name}")
 
     for key in ([BETA_KEY] if beta else [STABLE_KEY, BETA_KEY]):
         url = f"{origin}/{key}"
         kodo.upload(key, feeds["cdn"], immutable=False)
         kodo.refresh(url)
         wait_for(url, lambda data: data == feeds["cdn"].read_bytes(), 660)
-    print(f"{tag} published to GitHub and {origin}. SHA-256 {digest.hex()}")
+    for path, digest in digests.items():
+        print(f"{path.name} published to GitHub and {origin}. SHA-256 {digest.hex()}")
 
 
 if __name__ == "__main__":

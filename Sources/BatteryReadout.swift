@@ -104,11 +104,11 @@ struct BatteryReadout: View {
     }
 
     private func ring(for part: BatteryPart?, diameter: CGFloat) -> some View {
-        BatteryRing(symbol: notice.device.symbol(for: part), percent: part?.percent, diameter: diameter)
+        StatusRing(symbol: notice.device.symbol(for: part), percent: part?.percent, diameter: diameter)
     }
 }
 
-private struct BatteryRing: View {
+struct StatusRing: View {
     let symbol: String
     let percent: Int?
     let diameter: CGFloat

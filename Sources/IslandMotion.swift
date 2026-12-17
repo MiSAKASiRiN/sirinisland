@@ -1,7 +1,10 @@
 import SwiftUI
 
 enum IslandMotion {
-    static let resizeDuration = 0.32
+    static let resizeDuration = 0.42
+    static let pageDuration = 0.46
+    static let footerDuration = 0.38
+    static let compactDuration = 0.56
     static let trackDuration = 0.48
     static let lyricDuration = 0.34
 
@@ -13,8 +16,36 @@ enum IslandMotion {
         reduced ? curve(0.14) : .spring(response:duration, dampingFraction:0.85, blendDuration:0.10)
     }
 
-    static func reveal(reduced: Bool) -> AnyTransition {
-        reduced ? .opacity : .opacity.combined(with:.offset(y:4)).combined(with:.scale(scale:0.985))
+    // Match the panel's timing curve without applying a fast spring to text.
+    static func exchange(_ duration: Double, reduced: Bool) -> Animation {
+        curve(reduced ? 0.15 : duration)
+    }
+
+    enum Surface {
+        case card, settings, footer, symbol
+
+        func transition(reduced: Bool) -> AnyTransition {
+            if reduced { return .opacity }
+            switch self {
+            case .card:
+                return .asymmetric(insertion: pose(x: 26, y: 3, scale: 0.97),
+                                   removal: pose(x: -16, y: -2, scale: 0.945))
+            case .settings:
+                return .asymmetric(insertion: pose(y: 15, scale: 0.99),
+                                   removal: pose(y: -8, scale: 0.985))
+            case .footer:
+                return .asymmetric(insertion: pose(y: 12, scale: 0.975),
+                                   removal: pose(y: -10, scale: 0.97))
+            case .symbol:
+                return .asymmetric(insertion: pose(y: 4, scale: 0.65),
+                                   removal: pose(y: -3, scale: 0.8))
+            }
+        }
+
+        private func pose(x: CGFloat = 0, y: CGFloat, scale: CGFloat) -> AnyTransition {
+            .modifier(active: ExchangePose(visibility: 0, x: x, y: y, scale: scale),
+                      identity: ExchangePose(visibility: 1, x: x, y: y, scale: scale))
+        }
     }
 
     static func fade(_ value: CGFloat) -> CGFloat {
@@ -47,6 +78,27 @@ enum IslandMotion {
     }
 }
 
+// Fade lettering before the two layers cross, then let the arriving layer
+// finish its travel at full opacity. No timers or delayed state changes.
+struct ExchangePose: AnimatableModifier {
+    var visibility: CGFloat
+    let x, y, scale: CGFloat
+    var reduced = false
+    var animatableData: CGFloat {
+        get { visibility }
+        set { visibility = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let distance = 1 - visibility
+        content
+            .scaleEffect(1 - (1 - scale) * distance)
+            .offset(x: x * distance, y: y * distance)
+            .blur(radius: reduced ? 0 : distance * distance * 4)
+            .opacity(reduced ? visibility : IslandMotion.fade((visibility - 0.27) / 0.64))
+    }
+}
+
 struct IslandButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -65,8 +117,8 @@ struct IslandSymbol: View {
     var body: some View {
         ZStack {
             Image(systemName:name).id(name)
-                .transition(reduced ? .opacity : .opacity.combined(with:.scale(scale:0.82)))
-        }.animation(IslandMotion.settle(0.26, reduced:reduced), value:name)
+                .transition(IslandMotion.Surface.symbol.transition(reduced: reduced))
+        }.animation(IslandMotion.exchange(0.28, reduced:reduced), value:name)
     }
 }
 

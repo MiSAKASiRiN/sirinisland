@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate tag and recover any ZIP already staged for this release
+      - name: Validate tag and recover staged installers
         id: stage
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,9 +41,13 @@ jobs:
           prerelease=false
           if [[ "$TAG" == *-beta.* ]]; then prerelease=true; fi
           name="SirinIsland-${TAG#v}-arm64.zip"
+          image="${name%.zip}.dmg"
+          echo "DMG=$DIST/$image" >> "$GITHUB_ENV"
           echo "ARCHIVE=$DIST/archives/$name" >> "$GITHUB_ENV"
           if ! gh release view "$TAG" --json assets,isDraft,isPrerelease > "$DIST/release.json"; then
-            gh release create "$TAG" --verify-tag --draft --prerelease="$prerelease" --title "SirinIsland ${TAG#v}" --generate-notes
+            notes=(--generate-notes)
+            if [[ -f "releases/$TAG.md" ]]; then notes=(--notes-file "releases/$TAG.md"); fi
+            gh release create "$TAG" --verify-tag --draft --prerelease="$prerelease" --title "SirinIsland ${TAG#v}" "${notes[@]}"
             gh release view "$TAG" --json assets,isDraft,isPrerelease > "$DIST/release.json"
           fi
           if jq -e 'any(.assets[]; .name == "appcast.xml" and .state == "uploaded")' "$DIST/release.json"; then
@@ -53,7 +57,12 @@ jobs:
           jq -e --argjson expected "$prerelease" '.isPrerelease == $expected' "$DIST/release.json"
           if jq -e --arg name "$name" 'any(.assets[]; .name == $name and .state == "uploaded")' "$DIST/release.json"; then
             gh release download "$TAG" -p "$name" -D "$DIST/archives"
-            echo "reuse=true" >> "$GITHUB_OUTPUT"
+            if jq -e --arg name "$image" 'any(.assets[]; .name == $name and .state == "uploaded")' "$DIST/release.json"; then
+              gh release download "$TAG" -p "$image" -D "$DIST"
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+            else
+              jq -e '.isDraft' "$DIST/release.json"
+            fi
           else
             jq -e '.isDraft' "$DIST/release.json"
           fi
@@ -82,6 +91,7 @@ jobs:
           xcrun stapler validate "$app"
           [[ "$(lipo -archs "$app/Contents/MacOS/SirinIsland")" == arm64 ]]
           cmp "$app/Contents/Info.plist" "$DIST/expected.plist"
+          scripts/release/verify-dmg.sh "$app"
           scripts/release/feeds.sh
 
       - name: Stage GitHub assets, upload to Kodo and promote both feeds

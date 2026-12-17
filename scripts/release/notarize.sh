@@ -22,15 +22,30 @@ identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="(
 [[ "$identity" =~ ^[A-F0-9]{40}$ ]] || { echo "Expected one Developer ID Application identity for APPLE_TEAM_ID" >&2; exit 1; }
 unset APPLE_CERTIFICATE_PASSWORD APPLE_CERTIFICATE_P12_BASE64 NOTARY_API_KEY_P8 NOTARY_APP_PASSWORD NOTARY_APPLE_ID password
 umask 022
-SIRIN_SIGNING_IDENTITY="$identity" ./build.sh "$tmp/product"
+notarize() {
+    xcrun notarytool submit "$1" "${auth[@]}" --wait --output-format json > "$tmp/notary.json"
+    cat "$tmp/notary.json"
+    if [[ "$(plutil -extract status raw "$tmp/notary.json")" != Accepted ]]; then
+        xcrun notarytool log "$(plutil -extract id raw "$tmp/notary.json")" "${auth[@]}"
+        exit 1
+    fi
+    xcrun stapler staple "$2"
+    xcrun stapler validate "$2"
+}
+
 app="$tmp/product/SirinIsland.app"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$tmp/submit.zip"
-xcrun notarytool submit "$tmp/submit.zip" "${auth[@]}" --wait --output-format json > "$tmp/notary.json"
-cat "$tmp/notary.json"
-if [[ "$(plutil -extract status raw "$tmp/notary.json")" != Accepted ]]; then
-    xcrun notarytool log "$(plutil -extract id raw "$tmp/notary.json")" "${auth[@]}"
-    exit 1
+if [[ -f "$ARCHIVE" ]]; then
+    # A previous attempt uploaded the ZIP but stopped before staging the image.
+    ditto -x -k "$ARCHIVE" "$tmp/product"
+    codesign --verify --deep --strict "$app"
+    codesign --verify -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$app"
+    cmp "$app/Contents/Info.plist" "$DIST/expected.plist"
+    xcrun stapler validate "$app"
+else
+    SIRIN_SIGNING_IDENTITY="$identity" ./build.sh "$tmp/product"
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$tmp/submit.zip"
+    notarize "$tmp/submit.zip" "$app"
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$ARCHIVE"
 fi
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$ARCHIVE"
+scripts/release/make-dmg.sh "$app" "$identity"
+notarize "$DMG" "$DMG"

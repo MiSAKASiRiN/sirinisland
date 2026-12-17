@@ -51,18 +51,38 @@ struct CodexQuotaSettings: View {
     var body: some View {
         Form {
             Section("额度来源") {
-                Text(monitor.directory).textSelection(.enabled)
-                Button("选择 Codex 数据目录…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.allowsMultipleSelection = false
-                    panel.showsHiddenFiles = true
-                    panel.directoryURL = URL(fileURLWithPath: monitor.directory).deletingLastPathComponent()
-                    panel.prompt = "选择"
-                    if panel.runModal() == .OK, let url = panel.url { monitor.select(url) }
+                Label(monitor.directory, systemImage: "folder").textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle).help(monitor.directory)
+                HStack {
+                    Button("选择数据目录…", action: selectDirectory)
+                    Spacer()
+                    Button("恢复默认目录") { monitor.select(CodexQuotaMonitor.defaultDirectory) }
+                        .disabled(monitor.directory == CodexQuotaMonitor.defaultDirectory.path)
                 }
             }
-        }
+            Section("剩余额度") {
+                if let quota = monitor.quota {
+                    ForEach(quota.windows, id: \.slot) { slot, window in
+                        LabeledContent(window.label(slot: slot)) {
+                            Text(window.percent).monospacedDigit()
+                            StatusRing(symbol: IslandTab.codex.symbol, percent: Int(window.remaining.rounded()), diameter: 22)
+                        }
+                    }
+                    if quota.windows.isEmpty { Text("暂无额度窗口").foregroundStyle(.secondary) }
+                } else {
+                    Text(monitor.status).foregroundStyle(.secondary)
+                }
+            }
+        }.onAppear { monitor.refreshIfNeeded() }
+    }
+
+    private func selectDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.showsHiddenFiles = true
+        panel.directoryURL = URL(fileURLWithPath: monitor.directory).deletingLastPathComponent()
+        panel.prompt = "选择"
+        if panel.runModal() == .OK, let url = panel.url { monitor.select(url) }
     }
 }

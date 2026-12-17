@@ -113,6 +113,7 @@ struct BatteryTransitions {
 }
 
 final class BatteryMonitor: NSObject {
+    var onMacPercent: ((Int?) -> Void)?
     var onNotice: ((BatteryNotice) -> Void)?
     private var transitions = BatteryTransitions()
     private var sources: [CFRunLoopSource] = []
@@ -244,7 +245,10 @@ final class BatteryMonitor: NSObject {
 
     private func refresh() {
         guard active else { return }
-        if let groups = Self.powerDevices() { lastPowerDevices = groups }
+        if let groups = Self.powerDevices() {
+            lastPowerDevices = groups
+            onMacPercent?(groups.first { $0.id == "mac" }?.parts.first?.percent)
+        }
         var devices: [String: BatteryDevice] = [:]
         for group in lastPowerDevices {
             let candidates = attachedNames.filter { key, name in

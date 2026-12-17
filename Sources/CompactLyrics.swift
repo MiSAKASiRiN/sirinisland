@@ -4,6 +4,7 @@ import SwiftUI
 private struct CompactLyricContent: View {
     @ObservedObject var model: IslandModel
     let running: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -11,6 +12,8 @@ private struct CompactLyricContent: View {
             GeometryReader { bounds in
                 LyricStrip(song:model.song, lyrics:model.lyrics, visible:running && model.keepsCompactLyrics && !model.panelExpanded && model.song?.playing == true, renderer:model.lyricRenderer, showsStatus:false)
                     .frame(height:stripHeight(width: bounds.size.width - 18))
+                    .animation(IslandMotion.exchange(IslandMotion.resizeDuration, reduced: reduced),
+                               value: stripHeight(width: bounds.size.width - 18))
                     .frame(maxWidth:.infinity,alignment:.leading)
                     .opacity(model.keepsCompactLyrics && model.song?.playing == true ? 1 : 0)
                     .modifier(FooterOverlay(event:model.footerEvent))

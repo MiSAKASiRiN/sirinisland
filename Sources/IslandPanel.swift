@@ -41,6 +41,7 @@ final class IslandCanvas: NSView {
     var onDrag: ((Bool) -> Void)?
     var onDrop: (([URL]) -> Void)?
     var progress: CGFloat = 0
+    var headerProgress: CGFloat { IslandMotion.fade((progress - 0.63) / 0.32) }
     var compactMusic: CGFloat = 0
     var departingLevels: [CGFloat]?
     var departingTint: NSColor?
@@ -113,9 +114,9 @@ final class IslandCanvas: NSView {
         if music > 0 { drawSpectrum(y:y, width:w, presence:music) }
         guard music < 1 else { return }
         let idle = 1-music
-        let header = IslandMotion.fade((progress-0.63)/0.32)
+        let header = headerProgress
         IslandLogo.idleImage.draw(in: CGRect(x: x-8, y: y-8, width: 16, height: 16),
-                                  from: .zero, operation: .sourceOver, fraction: idle, respectFlipped: true, hints: nil)
+                                  from: .zero, operation: .sourceOver, fraction: idle * header, respectFlipped: true, hints: nil)
 
         if header > 0 {
             drawText("SirinIsland", at: CGPoint(x: x+13,y:y), color: NSColor.lightGray.withAlphaComponent(header), size: 10)
@@ -184,6 +185,7 @@ final class IslandController {
     var placement: Placement
     private(set) var expanded = false
     private let compact: CompactHost
+    private let idleIcon: IdleIconHost
     private let lyricPanel: CompactLyricsPanel
     private var compactLyricsObservation: AnyCancellable?
     private var compactLyricHeight: CGFloat = 0
@@ -197,6 +199,7 @@ final class IslandController {
     private var pointerOverLyrics = false
     private var retractedFootprint: NSRect?
     private var hoveringCompactBody = false
+    private var contextMenuOpen = false
     private var playing = false
     private var wantsVisible = false
     private var visibilityRevision = 0
@@ -237,6 +240,8 @@ final class IslandController {
         displayed = initial
         destination = initial
         compact = CompactHost(rootView:CompactTrack(model:model,side:min(22,placement.crown-5)))
+        idleIcon = IdleIconHost(rootView: IdleIconView(appearance: model.appearance, codex: model.codex))
+        idleIcon.sizingOptions = []
         canvas = IslandCanvas(model: model)
         host = NSHostingView(rootView: IslandContent(m: model))
         panel = IslandWindow(contentRect: placement.frame(0), styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
@@ -250,6 +255,7 @@ final class IslandController {
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
         panel.contentView = canvas
         canvas.addSubview(host)
+        canvas.addSubview(idleIcon)
         canvas.addSubview(compact)
         observation = model.objectWillChange.sink { [weak canvas] _ in canvas?.needsDisplay = true }
         songObservation = model.$song.sink { [weak self] song in self?.received(song) }
@@ -368,12 +374,13 @@ final class IslandController {
         }
     }
 
-    // Probe the full, un-retracted footprint. Hiding the strip must not synthesize
-    // a leave/enter cycle, and a click must still reach the app underneath.
-    private var lyricFootprint: NSRect {
-        let body = placement.frame(0,music:playing)
-        return NSRect(x:body.minX+7,y:body.minY-compactStripHeight,
-                      width:body.width-14,height:compactStripHeight)
+    // Test the full lyric band even while retracted. Temporary notices still
+    // avoid the pointer only over the strip itself. Neither changes hit testing.
+    private var retractionArea: NSRect {
+        let body = placement.frame(0, music: playing)
+        let span = footerPartCount == nil ? placement.screen.frame : body.insetBy(dx: 7, dy: 0)
+        let height = compactStripHeight
+        return NSRect(x: span.minX, y: body.minY - height, width: span.width, height: height)
     }
 
     private func watchPointer(_ needed: Bool) {
@@ -389,12 +396,12 @@ final class IslandController {
             pointerOverLyrics = false
             return
         }
-        pointerOverLyrics = lyricFootprint.contains(point)
-        retractedFootprint = pointerOverLyrics ? lyricFootprint : nil
+        pointerOverLyrics = retractionArea.contains(point)
+        retractedFootprint = pointerOverLyrics ? retractionArea : nil
         guard pointerWatch == nil else { return }
         let watch = Timer(timeInterval:1/30,repeats:true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
-            if self.lyricFootprint.contains(NSEvent.mouseLocation) != self.pointerOverLyrics { self.updateLayout() }
+            if self.retractionArea.contains(NSEvent.mouseLocation) != self.pointerOverLyrics { self.updateLayout() }
         }
         pointerWatch = watch
         RunLoop.main.add(watch,forMode:.common)
@@ -428,8 +435,8 @@ final class IslandController {
               !expanded || preview != nil else { return }
         // Mount the music card on first playback so its next cover can turn as the panel opens.
         model.tab = .music
-        guard previous != nil, model.autoExpandsOnTrackChange else { return }
-        if !expanded && model.keepsCompactLyrics && (lyricFootprint.contains(NSEvent.mouseLocation)
+        guard previous != nil, !contextMenuOpen, model.autoExpandsOnTrackChange else { return }
+        if !expanded && model.keepsCompactLyrics && (retractionArea.contains(NSEvent.mouseLocation)
             || retractedFootprint?.contains(NSEvent.mouseLocation) == true) { return }
         // The song publisher delivers its new value before model.song is replaced.
         // Keep the original cover across further skips while this window is opening.
@@ -454,19 +461,19 @@ final class IslandController {
         }
         if event.isRealtime {
             if !current.isRealtime && burstDeadline > now {
-                // Resume the interrupted item for its remaining share of the one-second slot.
-                pendingEvents.insert((current, burstDeadline - now), at: 0)
+                // A nearly expired notice still needs time to become readable again.
+                pendingEvents.insert((current, max(1.25, burstDeadline - now)), at: 0)
             }
-            displayEvent(event, duration: pendingEvents.isEmpty ? event.soloDuration : 1)
+            displayEvent(event, duration: pendingEvents.isEmpty ? event.soloDuration : event.queueDuration)
         } else {
-            pendingEvents.append((event, 1))
+            pendingEvents.append((event, event.queueDuration))
             if scheduledEnd > burstDeadline { scheduleEventEnd(at: burstDeadline) }
         }
     }
 
     private func displayEvent(_ event: FooterEvent, duration: TimeInterval) {
         let now = ProcessInfo.processInfo.systemUptime
-        burstDeadline = now + min(1, duration)
+        burstDeadline = now + min(event.queueDuration, duration)
         model.footerEvent = event
         scheduleEventEnd(at: now + duration)
     }
@@ -527,6 +534,19 @@ final class IslandController {
         compact.rootView = CompactTrack(model:model,side:min(22,placement.crown-5))
         updateLayout()
     }
+    func setContextMenuOpen(_ open: Bool) {
+        contextMenuOpen = open
+        if open {
+            pending?.cancel()
+            cancelPreview()
+        } else if !panel.frame.contains(NSEvent.mouseLocation) {
+            pointerLeft()
+        } else if !expanded {
+            hoveringCompactBody = false
+            compactHover(at: NSEvent.mouseLocation)
+        }
+    }
+
     func pointerLeft() {
         lastPointer = NSEvent.mouseLocation
         hoveringCompactBody = false
@@ -535,6 +555,7 @@ final class IslandController {
         if !model.pinned && !model.dragOver && !model.exporting { schedule(false, after: 0.36) }
     }
     func schedule(_ open: Bool, after delay: TimeInterval) {
+        guard !contextMenuOpen else { return }
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.show(open) }
         pending = work
@@ -583,7 +604,7 @@ final class IslandController {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let stripChange = !expanded && target.compactLyricHeight != displayed.compactLyricHeight
         let spring = (playbackChange || stripChange) && !reduced
-        let duration = reduced ? 0.14 : (spring ? 0.48 : IslandMotion.resizeDuration)
+        let duration = reduced ? 0.14 : (spring ? IslandMotion.compactDuration : IslandMotion.resizeDuration)
         advanceLayout = { [weak self] in
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
@@ -606,9 +627,10 @@ final class IslandController {
             }
             // In the compact wing use the damped oscillator's position and velocity
             // responses. A redirected gesture inherits the velocity of the last frame.
-            let decay = exp(-15*elapsed)
-            let p = spring ? 1-decay*(cos(10*elapsed)+1.5*sin(10*elapsed)) : IslandMotion.progress(t)
-            let carry = spring ? decay*sin(10*elapsed)/10 : elapsed*(1-t)*(1-t)
+            let phase = 4.8 * t
+            let decay = exp(-1.5 * phase)
+            let p = spring ? 1 - decay * (cos(phase) + 1.5 * sin(phase)) : IslandMotion.progress(t)
+            let carry = spring ? decay * sin(phase) * duration / 4.8 : elapsed * (1-t) * (1-t)
             var next = start.combining(target) { $0 + ($1-$0)*p }
             if let inherited, !reduced { next = next.combining(inherited) { $0+$1*carry } }
             let dt = max(0.001, now-last)
@@ -648,9 +670,12 @@ final class IslandController {
         let presence = IslandMotion.fade(layout.music) * (1-IslandMotion.fade((layout.expansion-0.04)/0.52))
         canvas.musicPhase = layout.music
         canvas.compactMusic = presence
+        idleIcon.frame = NSRect(x: 14 + 2 * canvas.progress, y: layout.crown / 2 - 9, width: 18, height: 18)
+        idleIcon.alphaValue = (1 - presence) * (1 - canvas.headerProgress)
+        idleIcon.isHidden = idleIcon.alphaValue < 0.001
         let width = max(placement.wide, layout.frame.width)-14
         host.frame = CGRect(x:(layout.frame.width-width)/2, y:layout.crown, width:width, height:layout.hostHeight)
-        host.alphaValue = IslandMotion.fade((layout.expansion-0.40)/0.60)
+        host.alphaValue = IslandMotion.fade((layout.expansion-0.24)/0.72)
         host.isHidden = host.alphaValue < 0.001
         compact.frame = CGRect(x:14+5*(1-presence),y:0,width:min(22,layout.crown-5)+86,height:layout.crown)
         compact.alphaValue = presence

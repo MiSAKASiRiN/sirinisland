@@ -43,7 +43,7 @@ export class HorizontalScroll {
     private widths: number[] = [0];
 
     constructor(readonly main: HTMLElement, readonly row: Row, readonly nextStart: number,
-                private readonly clock: () => {ms: number; running: boolean}) {
+                private readonly clock: () => {ms: number; running: boolean}, wordWidths?: number[]) {
         const last = row.words[row.words.length - 1];
         this.duration = Math.max(1, Math.min(last.endTime, row.endTime, nextStart) - row.startTime);
         this.hold = Math.min(300, this.duration * 0.1);
@@ -56,7 +56,10 @@ export class HorizontalScroll {
             this.translation.append(this.translatedText);
         }
         measuring.font = getComputedStyle(main).font || "600 14px sans-serif";
-        for (const w of row.words) this.widths.push(this.widths[this.widths.length - 1] + measuring.measureText(w.word).width);
+        row.words.forEach((w, i) => {
+            const width = wordWidths?.[i] ?? measuring.measureText(w.word).width;
+            this.widths.push(this.widths[this.widths.length - 1] + width);
+        });
         this.observer = new ResizeObserver(() => this.layout());
         this.observer.observe(main.parentElement!);
         this.observer.observe(main);

@@ -128,6 +128,7 @@ final class IslandModel: ObservableObject {
         tab = page
     }
 
+    let appearance: IslandAppearance
     let codex: CodexQuotaMonitor
     let lyrics: IslandLyrics
     // During an automatic opening both views keep drawing the last presented cover.
@@ -155,6 +156,7 @@ final class IslandModel: ObservableObject {
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        appearance = IslandAppearance(defaults: defaults)
         codex = CodexQuotaMonitor(defaults: defaults)
         lyrics = IslandLyrics(defaults: defaults)
         lyricRenderer = defaults.string(forKey: "lyricRenderer").flatMap(LyricRenderer.init(rawValue:)) ?? .native

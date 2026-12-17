@@ -133,6 +133,7 @@ struct CodexThreshold: Codable, Equatable {
 }
 
 final class CodexQuotaMonitor: ObservableObject {
+    static let defaultDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
     @Published private(set) var directory: String
     @Published private(set) var quota: CodexQuota?
     @Published private(set) var status = "正在读取额度…"
@@ -145,10 +146,7 @@ final class CodexQuotaMonitor: ObservableObject {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let business = home.appendingPathComponent(".codex-business").path
-        directory = defaults.string(forKey: "codexDirectory") ??
-            (FileManager.default.fileExists(atPath: business) ? business : home.appendingPathComponent(".codex").path)
+        directory = defaults.string(forKey: "codexDirectory") ?? Self.defaultDirectory.path
         alerts = defaults.data(forKey: "codexThresholds").flatMap {
             try? JSONDecoder().decode([String: CodexThreshold].self, from: $0)
         } ?? [:]

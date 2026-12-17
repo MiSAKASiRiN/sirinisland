@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Sparkle
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -14,7 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var island: IslandController?
     var status: NSStatusItem!
     var tick: Timer?
-    private var hidden = false
+    private var hidden = false {
+        didSet { status?.isVisible = hidden || !model.appearance.hideMenuIcon }
+    }
+    private var menuVisibility: AnyCancellable?
+    private let islandMenu = NSMenu()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -23,6 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         status.menu = menu
+        menuVisibility = model.appearance.$hideMenuIcon.removeDuplicates().sink { [weak self] hide in
+            guard let self else { return }
+            // Keep one way back to settings if the island itself is hidden.
+            self.status.isVisible = self.hidden || !hide
+        }
         updates.start()
         updateScreen()
         NotificationCenter.default.addObserver(self, selector: #selector(updateScreen), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -39,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         volume.onKeyAccess = { [weak self] in self?.model.volumeKeysActive = $0 }
         brightness.onChange = { [weak self] in self?.island?.presentEvent(.brightness($0)) }
         volume.onBrightnessKey = { [weak self] up,fine in self?.brightness.adjust(increasing:up,fine:fine) ?? false }
+        battery.onMacPercent = { [weak self] percent in
+            guard let self, self.model.appearance.batteryPercent != percent else { return }
+            self.model.appearance.batteryPercent = percent
+        }
         battery.onNotice = { [weak self] in self?.island?.presentEvent(.battery($0)) }
         battery.start()
         brightness.start()
@@ -64,13 +78,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func updateScreen() {
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        if let island { island.relocate(screen) } else { island = IslandController(model: model, screen: screen) }
+        if let island { island.relocate(screen); return }
+        let controller = IslandController(model: model, screen: screen)
+        islandMenu.delegate = self
+        controller.canvas.menu = islandMenu
+        controller.host.menu = islandMenu
+        island = controller
+    }
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === islandMenu { island?.setContextMenuOpen(true) }
+    }
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === islandMenu { island?.setContextMenuOpen(false) }
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         func entry(_ title: String,_ action: Selector,_ key: String = "") {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             item.target = self
+        }
+        if menu === islandMenu {
+            entry("设置…", #selector(openSettings))
+            menu.addItem(.separator())
+            entry("退出 SirinIsland", #selector(quit))
+            return
         }
         let title = menu.addItem(withTitle: "SirinIsland", action: nil, keyEquivalent: "")
         title.isEnabled = false
@@ -90,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: title, action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = controller
         }
         entry(hidden ? "显示灵动岛" : "隐藏灵动岛", #selector(toggleVisibility))
-        entry("退出SirinIsland", #selector(quit), "q")
+        entry("退出 SirinIsland", #selector(quit), "q")
     }
     func applicationWillTerminate(_ notification: Notification) { model.terminal.stop(); model.codex.stop(); volume.stop(); brightness.stop(); battery.stop(); banners.stop(); systemFocus.stop(); music.stop() }
     @objc func openSettings() { settings.present() }

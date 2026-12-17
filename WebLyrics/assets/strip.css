@@ -43,3 +43,44 @@ body { font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: 
 
 #stage .strip-current { opacity: 1 !important; }
 #stage .strip-current .lyric_player_gradientMask { --dark-mask-alpha: 0.55; }
+
+/* The paper sits inside the existing per-word masks, below ruby annotations. */
+#stage .scrap, #stage .scrap-space {
+    display: inline-block;
+    box-sizing: border-box;
+    vertical-align: bottom;
+    min-width: 7px;
+    height: 17px;
+    font: 900 13px/17px -apple-system, sans-serif;
+    text-align: center;
+    white-space: pre;
+}
+#stage .scrap {
+    padding-inline: 1.5px;
+    color: black;
+    background: white;
+    clip-path: polygon(0 10%, 94% 4%, 100% 90%, 6% 96%);
+}
+#stage .scrap.dark {
+    color: white;
+    background: black;
+    box-shadow: inset 0 0 0 1.75px white;
+}
+#stage .face-1 { font: bold 13px/17px Georgia, serif; }
+#stage .face-2 { font: 14px/17px HelveticaNeue-CondensedBlack, sans-serif; }
+#stage .face-3 { font: italic bold 13px/17px "Times New Roman", serif; }
+#stage .face-cjk { font-size: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+    #stage .strip-current .scrap {
+        animation-name: paper-corners;
+        animation-duration: 0.95s;
+        animation-iteration-count: infinite;
+        animation-direction: alternate;
+        animation-play-state: paused;
+    }
+    #stage .strip-playing .strip-current .scrap { animation-play-state: running; }
+}
+@keyframes paper-corners {
+    from { clip-path: polygon(0 4%, 89% 4%, 100% 84%, 0 96%); }
+    to { clip-path: polygon(0 16%, 100% 4%, 100% 96%, 11% 96%); }
+}

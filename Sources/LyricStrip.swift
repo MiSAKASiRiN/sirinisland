@@ -28,7 +28,7 @@ struct LyricStrip: View {
             }
         }
         .frame(height: lyrics.footerHeight)
-        .animation(IslandMotion.settle(IslandMotion.resizeDuration, reduced:reduced), value: lyrics.footerHeight)
+        .animation(IslandMotion.exchange(IslandMotion.resizeDuration, reduced:reduced), value: lyrics.footerHeight)
         .animation(IslandMotion.curve(0.16), value: showLoading)
         .clipped()
         .onAppear { hasPreviousLyrics = !lyrics.lines.isEmpty }
@@ -65,9 +65,9 @@ private struct LyricViewport: NSViewRepresentable {
     struct Clock: Equatable {
         let trackID: String
         let anchor: Double, elapsed: Double
-        let playing: Bool, visible: Bool, loading: Bool
+        let playing: Bool, visible: Bool, loading: Bool, persona: Bool
         var message: [String: Any] {
-            ["trackID":trackID,"anchor":anchor,"elapsed":elapsed,"playing":playing,"visible":visible,"loading":loading,"fadeMS":IslandMotion.lyricDuration*1000]
+            ["trackID":trackID,"persona":persona,"anchor":anchor,"elapsed":elapsed,"playing":playing,"visible":visible,"loading":loading,"fadeMS":IslandMotion.lyricDuration*1000]
         }
     }
 
@@ -90,10 +90,10 @@ private struct LyricViewport: NSViewRepresentable {
             guard ready, let current else { return }
             let s = current.song
             let next = Clock(trackID:s.trackID.uuidString, anchor:s.anchor.timeIntervalSince1970*1000, elapsed:s.elapsed*1000,
-                             playing:s.playing, visible:current.visible, loading:current.loading)
+                             playing:s.playing, visible:current.visible, loading:current.loading, persona:s.usesPersonaLyrics)
             guard next != clock || revision != current.revision else { return }
             var args: [String: Any] = ["state":next.message]
-            let replace = revision != current.revision
+            let replace = revision != current.revision || next.persona != clock?.persona
             if replace { args["rows"] = current.lines.map { $0.renderRow.webValue } }
             revision = current.revision
             clock = next

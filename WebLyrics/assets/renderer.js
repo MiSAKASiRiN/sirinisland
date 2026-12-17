@@ -1,4 +1,42 @@
 (() => {
+  // persona-lyrics.ts
+  var segmenter = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+  function decorateLyrics(main, words) {
+    if (!main.querySelector(".scrap")) {
+      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+      const leaves = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.parentElement?.closest("rt, .lyric_player_rubyWord, .lyric_player_romanWord")) leaves.push(node);
+      }
+      let index2 = 0;
+      for (const node of leaves) {
+        const pieces = document.createDocumentFragment();
+        for (const { segment } of segmenter.segment(node.data)) {
+          const seed = (index2++ * 37 + segment.codePointAt(0) * 13) % 997;
+          const piece = document.createElement("i");
+          piece.textContent = segment;
+          const style = seed % 3 === 0 ? "dark" : "light";
+          const face = segment.codePointAt(0) > 127 ? "cjk" : segment === "f" ? 0 : seed % 4;
+          piece.className = segment.trim() ? `scrap ${style} face-${face}` : "scrap-space";
+          piece.style.rotate = `${seed % 15 - 7}deg`;
+          piece.style.animationDelay = `-${seed % 17 / 10}s`;
+          pieces.append(piece);
+        }
+        node.replaceWith(pieces);
+      }
+    }
+    const letters = main.querySelectorAll(".scrap");
+    let index = 0;
+    return words.map(({ word }) => {
+      let width = 0;
+      for (const { segment } of segmenter.segment(word)) {
+        width += segment.trim() ? letters[index++]?.offsetWidth ?? 0 : 7;
+      }
+      return width;
+    });
+  }
+
   // horizontal-scroll.ts
   var measuring = document.createElement("canvas").getContext("2d");
   var reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -19,7 +57,7 @@
     return (1 - 1.5 * edge + edge * landingDistance((t - 1 + edge) / edge)) / distance;
   }
   var HorizontalScroll = class {
-    constructor(main, row, nextStart, clock) {
+    constructor(main, row, nextStart, clock, wordWidths) {
       this.main = main;
       this.row = row;
       this.nextStart = nextStart;
@@ -36,7 +74,10 @@
         this.translation.append(this.translatedText);
       }
       measuring.font = getComputedStyle(main).font || "600 14px sans-serif";
-      for (const w of row.words) this.widths.push(this.widths[this.widths.length - 1] + measuring.measureText(w.word).width);
+      row.words.forEach((w, i) => {
+        const width = wordWidths?.[i] ?? measuring.measureText(w.word).width;
+        this.widths.push(this.widths[this.widths.length - 1] + width);
+      });
       this.observer = new ResizeObserver(() => this.layout());
       this.observer.observe(main.parentElement);
       this.observer.observe(main);
@@ -173,7 +214,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/styles/lyric-player.module.css
+  // ../../applemusic-like-lyrics/packages/core/src/styles/lyric-player.module.css
   var lyric_player_default = {
     lyricLineWrapper: "lyric_player_lyricLineWrapper",
     lyricLine: "lyric_player_lyricLine",
@@ -205,7 +246,7 @@
     isDuetWrapper: "lyric_player_isDuetWrapper"
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/clamp.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/clamp.ts
   function clamp(x, min, max) {
     return Math.min(Math.max(x, min), max);
   }
@@ -216,7 +257,7 @@
     return Math.max(0, x);
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/optimize-lyric.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/optimize-lyric.ts
   var DEFAULT_OPTIMIZE_OPTIONS = {
     normalizeSpaces: true,
     resetLineTimestamps: true,
@@ -401,7 +442,7 @@
     }
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/dom/interlude-dots.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/dom/interlude-dots.ts
   function easeInOutBack(x) {
     const c1 = 1.70158;
     const c2 = c1 * 1.525;
@@ -536,7 +577,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/schedule.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/schedule.ts
   var measureTasks = [];
   var mutateTasks = [];
   var scheduled = false;
@@ -584,7 +625,7 @@
     return promise;
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/derivative.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/derivative.ts
   function derivative(f) {
     const h = 1e-3;
     return (x) => (f(x + h) - f(x - h)) / (2 * h);
@@ -593,7 +634,7 @@
     return derivative(f);
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/spring.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/spring.ts
   var Spring = class {
     currentPosition = 0;
     targetPosition = 0;
@@ -718,7 +759,7 @@
     };
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/bottom-line.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/bottom-line.ts
   var BottomLineEl = class {
     constructor(lyricPlayer) {
       this.lyricPlayer = lyricPlayer;
@@ -829,7 +870,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/consts.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/consts.ts
   var MaskObsceneWordsMode = {
     /** 禁用任何不雅用语掩码 */
     Disabled: "",
@@ -916,7 +957,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/layout.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/layout.ts
   var LayoutCalculator = class {
     //#region 内部状态
     /**
@@ -1254,7 +1295,7 @@
     //#endregion
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/types.js
+  // ../../applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/types.js
   var VOID = -1;
   var PRIMITIVE = 0;
   var ARRAY = 1;
@@ -1266,7 +1307,7 @@
   var ERROR = 7;
   var BIGINT = 8;
 
-  // ../../../../../../../Code/applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/deserialize.js
+  // ../../applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/deserialize.js
   var env = typeof self === "object" ? self : globalThis;
   var guard = (name, init) => {
     switch (name) {
@@ -1347,7 +1388,7 @@
   };
   var deserialize = (serialized) => deserializer(/* @__PURE__ */ new Map(), serialized)(0);
 
-  // ../../../../../../../Code/applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/serialize.js
+  // ../../applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/serialize.js
   var EMPTY = "";
   var { toString } = {};
   var { keys } = Object;
@@ -1480,13 +1521,13 @@
     return serializer(!(json || lossy), !!json, /* @__PURE__ */ new Map(), _)(value), _;
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/index.js
+  // ../../applemusic-like-lyrics/node_modules/.pnpm/@ungap+structured-clone@1.3.3/node_modules/@ungap/structured-clone/esm/index.js
   var esm_default = typeof structuredClone === "function" ? (
     /* c8 ignore start */
     (any, options) => options && ("json" in options || "lossy" in options) ? deserialize(serialize(any, options)) : structuredClone(any)
   ) : (any, options) => deserialize(serialize(any, options));
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/lyric-data-manager.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/lyric-data-manager.ts
   var LyricDataManager = class {
     /**
      * 原始的歌词行数组
@@ -1596,7 +1637,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/scroll.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/scroll.ts
   var ScrollInteractionEngine = class {
     constructor(container, hooks) {
       this.container = container;
@@ -1880,7 +1921,7 @@
     //#endregion
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/spring.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/spring.ts
   var SLOW_STIFFNESS = 90;
   var SLOW_DAMPING = 15;
   var MIN_INTERVAL = 100;
@@ -1910,7 +1951,7 @@
     };
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/timeline.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/timeline.ts
   var TimelineController = class {
     //#region 内部状态
     lyricBounds = [];
@@ -2230,7 +2271,7 @@
     //#endregion
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/index.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/index.ts
   function getEntrySize(entry) {
     if (entry.borderBoxSize && entry.borderBoxSize.length > 0) {
       const borderBox = entry.borderBoxSize[0];
@@ -3068,7 +3109,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/group.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/group.ts
   var LyricLineGroupBase = class {
     constructor(mainLine, bgLine) {
       this.mainLine = mainLine;
@@ -3173,7 +3214,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/dom/lyric-group.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/dom/lyric-group.ts
   var LyricLineGroup = class extends LyricLineGroupBase {
     constructor(lyricPlayer, mainLine) {
       super(mainLine);
@@ -3348,7 +3389,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/node_modules/.pnpm/bezier-easing@3.0.1/node_modules/bezier-easing/src/index.js
+  // ../../applemusic-like-lyrics/node_modules/.pnpm/bezier-easing@3.0.1/node_modules/bezier-easing/src/index.js
   function LinearEasing(x) {
     return x;
   }
@@ -3402,12 +3443,12 @@
     };
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/is-cjk.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/is-cjk.ts
   var isCJK = (char) => {
     return /^[\p{Unified_Ideograph}\u0800-\u9FFC]+$/u.test(char);
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/base/line.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/base/line.ts
   var LyricLineBase = class extends EventTarget {
     top = 0;
     scale = 1;
@@ -3462,7 +3503,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/lyric-split-words.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/lyric-split-words.ts
   var SPLIT_WHITESPACE_RE = /(\s+)/;
   var WHITESPACE_RE = /\s/g;
   function chunkAndSplitLyricWords(words) {
@@ -3591,7 +3632,7 @@
     return result;
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/utils/matrix.ts
+  // ../../applemusic-like-lyrics/packages/core/src/utils/matrix.ts
   function createMatrix4() {
     return [
       1,
@@ -3638,7 +3679,7 @@
     return `matrix3d(${m.map(format).join(", ")})`;
   }
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/dom/lyric-line.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/dom/lyric-line.ts
   var ANIMATION_FRAME_QUANTITY = 32;
   var norNum = (min, max) => (x) => clamp01((x - min) / (max - min));
   var EMP_EASING_MID = 0.5;
@@ -4430,7 +4471,7 @@
     }
   };
 
-  // ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/lyric-player/dom/index.ts
+  // ../../applemusic-like-lyrics/packages/core/src/lyric-player/dom/index.ts
   var LyricLineMouseEvent = class extends MouseEvent {
     constructor(lineIndex, line, bgLine, event) {
       super(`line-${event.type}`, event);
@@ -4628,7 +4669,7 @@
       super.dispose();
     }
     getEnableSpring() {
-      return !this.placing && super.getEnableSpring();
+      return !this.placing && this.getIsPlaying() && super.getEnableSpring();
     }
     calcLayout(reason) {
       super.calcLayout(reason);
@@ -4639,7 +4680,10 @@
         next?.classList.add("strip-current");
         this.focalRow = next;
       }
-      if (reason === "resize") this.finishPlacement();
+      if (reason === "resize") {
+        if (this.placing) this.finishPlacement();
+        else if (!this.getIsPlaying()) this.update(0);
+      }
     }
     finishPlacement() {
       if (!this.placing || !this.size[0] || !this.size[1]) return;
@@ -4692,7 +4736,7 @@
     if (previousLayer) retire(previousLayer);
     previousLayer = void 0;
   }
-  var state = { trackID: "", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
+  var state = { persona: false, trackID: "", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
   var rows = [];
   var active = false;
   var frame = 0;
@@ -4741,11 +4785,14 @@
       main.replaceChildren(ruby);
     }
     if (!main.firstChild || !row.words.length) return;
+    const widths = state.persona ? decorateLyrics(main, row.words) : void 0;
+    if (widths) player.currentLyricGroups[index].mainLine.updateMaskImageSync();
     scroll = new HorizontalScroll(
       main,
       row,
       rows[index + 1]?.startTime ?? Infinity,
-      () => ({ ms: position(state), running: active })
+      () => ({ ms: position(state), running: active }),
+      widths
     );
   }
   function tick(now) {
@@ -4789,18 +4836,17 @@
       player.setLyricLines(rows.map((l) => ({ ...l, isBG: false, isDuet: false, translatedLyric: l.translatedLyric ?? "", romanLyric: "" })), ms);
     }
     if (!next.visible || !rows.length && !next.loading) releasePrevious();
-    player.setCurrentTime(ms, seek);
     const run = next.visible && next.playing && rows.length > 0;
+    if (active && !run) player.pause();
+    player.setCurrentTime(ms, seek);
+    player.getElement().classList.toggle("strip-playing", run);
     if (run !== active) {
       active = run;
       if (run) {
         player.resume();
         previous = 0;
         frame = requestAnimationFrame(tick);
-      } else {
-        cancelAnimationFrame(frame);
-        player.pause();
-      }
+      } else cancelAnimationFrame(frame);
     }
     if (!run || seek) player.update(0);
     followLongLine(ms, true);

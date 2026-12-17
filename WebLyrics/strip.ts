@@ -1,3 +1,4 @@
+import { decorateLyrics } from "./persona-lyrics";
 import { HorizontalScroll } from "./horizontal-scroll";
 import { DomLyricPlayer } from "amll-engine";
 import styles from "amll-styles";
@@ -27,7 +28,7 @@ class IslandLyricPlayer extends DomLyricPlayer {
     }
 
     override getEnableSpring(): boolean {
-        return !this.placing && super.getEnableSpring();
+        return !this.placing && this.getIsPlaying() && super.getEnableSpring();
     }
 
     override calcLayout(reason: Parameters<DomLyricPlayer["calcLayout"]>[0]) {
@@ -39,7 +40,10 @@ class IslandLyricPlayer extends DomLyricPlayer {
             next?.classList.add("strip-current");
             this.focalRow = next;
         }
-        if (reason === "resize") this.finishPlacement();
+        if (reason === "resize") {
+            if (this.placing) this.finishPlacement();
+            else if (!this.getIsPlaying()) this.update(0);
+        }
     }
 
     finishPlacement() {
@@ -101,8 +105,8 @@ function releasePrevious() {
 
 type Word = { word: string; startTime: number; endTime: number; ruby?: { word: string }[] };
 type Line = { words: Word[]; startTime: number; endTime: number; translatedLyric?: string };
-type State = { trackID: string; anchor: number; elapsed: number; playing: boolean; visible: boolean; loading: boolean; fadeMS: number };
-let state: State = { trackID:"", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
+type State = { persona: boolean; trackID: string; anchor: number; elapsed: number; playing: boolean; visible: boolean; loading: boolean; fadeMS: number };
+let state: State = { persona:false, trackID:"", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
 let rows: Line[] = [];
 let active = false, frame = 0, previous = 0;
 const position = (s: State) => Math.max(0, s.elapsed + (s.playing ? Date.now() - s.anchor : 0));
@@ -152,8 +156,10 @@ function followLongLine(ms: number, syncClock = false) {
         main.replaceChildren(ruby);
     }
     if (!main.firstChild || !row.words.length) return;
+    const widths = state.persona ? decorateLyrics(main, row.words) : undefined;
+    if (widths) player.currentLyricGroups[index].mainLine.updateMaskImageSync();
     scroll = new HorizontalScroll(main, row, rows[index + 1]?.startTime ?? Infinity,
-        () => ({ms:position(state), running:active}));
+        () => ({ms:position(state), running:active}), widths);
 }
 function tick(now: number) {
     const ms = position(state);
@@ -196,12 +202,15 @@ function sync(next: State, lines?: Line[]) {
         player.setLyricLines(rows.map(l => ({...l, isBG:false, isDuet:false, translatedLyric:l.translatedLyric ?? "", romanLyric:""})), ms);
     }
     if (!next.visible || (!rows.length && !next.loading)) releasePrevious();
-    player.setCurrentTime(ms, seek);
+    // A paused seek has no frame loop to finish the vertical spring.
     const run = next.visible && next.playing && rows.length > 0;
+    if (active && !run) player.pause();
+    player.setCurrentTime(ms, seek);
+    player.getElement().classList.toggle("strip-playing", run);
     if (run !== active) {
         active = run;
         if (run) { player.resume(); previous = 0; frame = requestAnimationFrame(tick); }
-        else { cancelAnimationFrame(frame); player.pause(); }
+        else cancelAnimationFrame(frame);
     }
     if (!run || seek) player.update(0);
     followLongLine(ms, true);

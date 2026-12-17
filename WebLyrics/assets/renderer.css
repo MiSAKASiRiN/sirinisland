@@ -1,4 +1,4 @@
-/* ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/styles/index.css */
+/* ../../applemusic-like-lyrics/packages/core/src/styles/index.css */
 .amll-lyric-player {
   width: 100%;
   height: 100%;
@@ -31,7 +31,7 @@
   }
 }
 
-/* ../../../../../../../Code/applemusic-like-lyrics/packages/core/src/styles/lyric-player.module.css */
+/* ../../applemusic-like-lyrics/packages/core/src/styles/lyric-player.module.css */
 @property --bright-mask-alpha { syntax: "<number>"; inherits: true; initial-value: 1; }
 @property --dark-mask-alpha { syntax: "<number>"; inherits: true; initial-value: 0.2; }
 .lyric_player_lyricLineWrapper {

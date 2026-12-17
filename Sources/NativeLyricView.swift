@@ -25,11 +25,12 @@ private final class GlyphCache {
         cache.totalCostLimit = 8 * 1024 * 1024
     }
 
-    func ink(_ string: String, size: CGFloat) -> Ink {
-        let key = "\(size):\(string)" as NSString
+    func ink(_ string: String, size: CGFloat, scrap: PersonaScrap? = nil) -> Ink {
+        let font = scrap?.font ?? NSFont.systemFont(ofSize: size, weight: size == 14 ? .bold : .semibold)
+        let color = scrap?.dark == false ? NSColor.black : NSColor.white
+        let key = "\(font.fontName):\(font.pointSize):\(scrap?.dark == false):\(string)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        let font = NSFont.systemFont(ofSize: size, weight: size == 14 ? .bold : .semibold)
-        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         let line = CTLineCreateWithAttributedString(text)
         let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
         let width = max(1, Int(ceil((advance + 4) * scale)))
@@ -100,6 +101,7 @@ final class NativeLyricView: NSView {
     private var revision: Int?
     private var size = CGSize.zero
     private var visible = false
+    private var persona = false
     private var reduced = false
     private var running = false
     private var holdingOutgoing = false
@@ -175,7 +177,9 @@ final class NativeLyricView: NSView {
         let displayedTime = scene.convertTime(CACurrentMediaTime(), from: nil)
         let changedTrack = trackID != song.trackID
         let changedData = changedTrack || self.revision != revision
-        let changedMotion = self.reduced != reduced
+        let nextPersona = song.usesPersonaLyrics
+        let changedMotion = self.reduced != reduced || persona != nextPersona
+        persona = nextPersona
         self.reduced = reduced
         var fade = false
         if changedData {
@@ -315,12 +319,30 @@ final class NativeLyricView: NSView {
         let start = Double(row.startTime) / 1000
         let emphasisSpans = sustainedSpans(in: row)
         var widths = [0.0]
-        let metrics = row.words.map { w -> (Ink, Ink?, Double) in
-            let base = glyphs.ink(w.text, size: 14)
+        var characterIndex = 0
+        let metrics = row.words.enumerated().map { i, w in
+            var pieces: [(ink: Ink, scrap: PersonaScrap?, width: Double)] = []
+            let split = persona || (!reduced && emphasisSpans[i] != nil)
+            if split {
+                for ch in w.text {
+                    let scrap = persona && !ch.isWhitespace ? PersonaScrap(ch, index: characterIndex) : nil
+                    let ink = glyphs.ink(String(ch), size: 14, scrap: scrap)
+                    let width = persona ? (ch.isWhitespace ? 7 : max(7, ink.advance + 3)) : ink.advance
+                    pieces.append((ink, scrap, width))
+                    characterIndex += 1
+                }
+            } else {
+                let ink = glyphs.ink(w.text, size: 14)
+                pieces.append((ink, nil, ink.advance))
+            }
+            // Use the actual paper widths for both scrolling and the word highlight.
+            let baseWidth = split && !persona
+                ? glyphs.ink(w.text, size: 14).advance
+                : pieces.reduce(0.0) { $0 + $1.width }
             let ruby = w.reading.map { glyphs.ink($0, size: 7) }
-            let advance = max(base.advance, ruby?.advance ?? 0)
+            let advance = max(baseWidth, ruby?.advance ?? 0)
             widths.append(widths.last! + advance)
-            return (base, ruby, advance)
+            return (pieces, baseWidth, ruby, advance)
         }
         let lane = motionLane(
             width: widths.last!, height: bounds.height, viewport: bounds.width, row: row,
@@ -330,56 +352,48 @@ final class NativeLyricView: NSView {
         let hasSub = !row.translatedLyric.isEmpty
         let y = (bounds.height - 17) / 2 + (hasSub ? 7.5 : 0) - (hasRuby ? 3.5 : 0)
         for (i, w) in row.words.enumerated() {
-            let (base, ruby, advance) = metrics[i]
+            let (pieces, baseWidth, ruby, advance) = metrics[i]
             let token = CALayer()
             token.frame = CGRect(x: widths[i], y: 0, width: advance, height: bounds.height)
             lane.content.addSublayer(token)
             let t = Double(w.startTime) / 1000
             let d = Double(w.endTime - w.startTime) / 1000
-            if !row.timed {
-                token.addSublayer(glyphs.layer(base, x: (advance - base.advance) / 2, y: y))
-                if let ruby { token.addSublayer(glyphs.layer(ruby, x: (advance - ruby.advance) / 2, y: y + 17)) }
-                continue
-            }
-            if !reduced {
+            if row.timed && !reduced {
                 frames(token, "transform.translation.y", start: t, duration: max(1, d), samples: 24) {
                     0.7 * (1 - pow(1 - $0, 2))
                 }
             }
             let muted = CALayer()
             let bright = CALayer()
-            for l in [muted, bright] {
+            for l in row.timed ? [muted, bright] : [muted] {
                 l.frame = token.bounds
                 token.addSublayer(l)
                 if let ruby { l.addSublayer(glyphs.layer(ruby, x: (advance - ruby.advance) / 2, y: y + 17)) }
-                guard !reduced, let span = emphasisSpans[i] else {
-                    l.addSublayer(glyphs.layer(base, x: (advance - base.advance) / 2, y: y))
-                    continue
-                }
-                let d = span.duration
-                var x = (advance - base.advance) / 2
-                let amount = min(
-                    1.2, (d > 2 ? sqrt(d / 2) : pow(d / 2, 3)) * 0.6 * (span.final ? 1.6 : 1))
-                let glow = min(
-                    0.8, (d > 3 ? sqrt(d / 3) : pow(d / 3, 3)) * 0.5 * (span.final ? 1.5 : 1))
-                let du = d * (span.final ? 1.2 : 1)
-                for (j, ch) in w.text.enumerated() {
-                    let ink = glyphs.ink(String(ch), size: 14)
-                    let char = glyphs.layer(ink, x: x, y: y)
+                var x = (advance - baseWidth) / 2
+                for (j, piece) in pieces.enumerated() {
+                    let ink = glyphs.layer(piece.ink, x: x, y: y)
+                    let char = piece.scrap?.layer(ink: ink, x: x, y: y, width: piece.width, reduced: reduced) ?? ink
                     l.addSublayer(char)
-                    x += ink.advance
+                    x += piece.width
+                    guard !reduced, let span = emphasisSpans[i] else { continue }
+                    let d = span.duration
+                    let amount = min(
+                        1.2, (d > 2 ? sqrt(d / 2) : pow(d / 2, 3)) * 0.6 * (span.final ? 1.6 : 1))
+                    let glow = min(
+                        0.8, (d > 3 ? sqrt(d / 3) : pow(d / 3, 3)) * 0.5 * (span.final ? 1.5 : 1))
+                    let du = d * (span.final ? 1.2 : 1)
                     let onset = span.start + du / 2.5 * Double(span.offset + j) / Double(span.characters)
                     let wave: (Double) -> Double = emphasis
                     frames(char, "transform.scale", start: onset, duration: du, samples: 32) {
                         1 + 0.1 * amount * wave($0)
                     }
                     frames(char, "transform.translation.x", start: onset, duration: du, samples: 32) {
-                        -0.42 * amount * (Double(w.text.count) / 2 - Double(j)) * wave($0)
+                        -0.42 * amount * (Double(pieces.count) / 2 - Double(j)) * wave($0)
                     }
                     frames(char, "transform.translation.y", start: onset - 0.4, duration: du * 1.4, samples: 32) {
                         0.7 * sin($0 * .pi)
                     }
-                    if !ch.isWhitespace {
+                    if piece.ink.text.string.first?.isWhitespace == false {
                         char.shadowColor = NSColor.white.cgColor
                         char.shadowOffset = .zero
                         char.shadowRadius = max(1, min(4.2, glow * 4.2))
@@ -389,6 +403,7 @@ final class NativeLyricView: NSView {
                     }
                 }
             }
+            guard row.timed else { continue }
             muted.opacity = 0.55
             let feather = 14.0
             let mask = CAGradientLayer()

@@ -23,6 +23,9 @@ struct IslandSong {
     var textTransitionID = UUID()
     var mediaID: Int?
 
+    var usesPersonaLyrics: Bool {
+        PersonaMusic.matches(title: title, artist: artist, album: album)
+    }
 
     var artistAndAlbum: String {
         [artist, album].filter { !$0.isEmpty }.joined(separator:" · ")
