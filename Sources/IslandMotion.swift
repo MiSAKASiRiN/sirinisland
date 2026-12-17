@@ -5,6 +5,7 @@ enum IslandMotion {
     static let pageDuration = 0.46
     static let footerDuration = 0.38
     static let compactDuration = 0.56
+    static let expansionDuration = 0.52
     static let trackDuration = 0.48
     static let lyricDuration = 0.34
 
@@ -51,6 +52,20 @@ enum IslandMotion {
     static func fade(_ value: CGFloat) -> CGFloat {
         let t = min(1, max(0, value))
         return t*t*(3-2*t)
+    }
+
+    // Expansion and playback are independent. Losing the compact track to
+    // expansion must never be interpreted as a pause.
+    struct Crown {
+        let music, idle, header: CGFloat
+
+        init(expansion: CGFloat, playback: CGFloat) {
+            let playing = fade(playback)
+            let compact = 1 - fade((expansion - 0.08) / 0.40)
+            music = playing * compact
+            idle = (1 - playing) * compact
+            header = fade((expansion - 0.46) / 0.41)
+        }
     }
 
     // The Bézier x control points are 1/3 and 2/3, so x(t) equals t.
@@ -230,9 +245,9 @@ struct CompactTrack: View {
                     .id(model.coverViewRevision)
                 TrackSlide(transitionID:song.textTransitionID) {
                     VStack(alignment: .leading, spacing: 0) {
-                        MarqueeText(text:song.title, font:.system(size:10.5, weight:.medium), active:!model.panelExpanded && song.playing)
+                        MarqueeText(text:song.title, font:.system(size:10.5, weight:.medium), active:model.showsCompactMedia && song.playing)
                         MarqueeText(text:song.artistAndAlbum.isEmpty ? "正在播放" : song.artistAndAlbum,
-                                    font:.system(size:9), active:!model.panelExpanded && song.playing)
+                                    font:.system(size:9), active:model.showsCompactMedia && song.playing)
                             .foregroundStyle(.secondary)
                     }.lineLimit(1)
                 }.frame(width: 80)

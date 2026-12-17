@@ -23,8 +23,8 @@ struct IslandSong {
     var textTransitionID = UUID()
     var mediaID: Int?
 
-    var usesPersonaLyrics: Bool {
-        PersonaMusic.matches(title: title, artist: artist, album: album)
+    var lyricStyle: PersonaLyricStyle {
+        PersonaLyricStyle.resolve(title: title, artist: artist, album: album)
     }
 
     var artistAndAlbum: String {

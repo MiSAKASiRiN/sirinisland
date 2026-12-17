@@ -65,9 +65,10 @@ private struct LyricViewport: NSViewRepresentable {
     struct Clock: Equatable {
         let trackID: String
         let anchor: Double, elapsed: Double
-        let playing: Bool, visible: Bool, loading: Bool, persona: Bool
+        let playing: Bool, visible: Bool, loading: Bool
+        let style: PersonaLyricStyle
         var message: [String: Any] {
-            ["trackID":trackID,"persona":persona,"anchor":anchor,"elapsed":elapsed,"playing":playing,"visible":visible,"loading":loading,"fadeMS":IslandMotion.lyricDuration*1000]
+            ["trackID":trackID,"style":style.rawValue,"anchor":anchor,"elapsed":elapsed,"playing":playing,"visible":visible,"loading":loading,"fadeMS":IslandMotion.lyricDuration*1000]
         }
     }
 
@@ -90,10 +91,10 @@ private struct LyricViewport: NSViewRepresentable {
             guard ready, let current else { return }
             let s = current.song
             let next = Clock(trackID:s.trackID.uuidString, anchor:s.anchor.timeIntervalSince1970*1000, elapsed:s.elapsed*1000,
-                             playing:s.playing, visible:current.visible, loading:current.loading, persona:s.usesPersonaLyrics)
+                             playing:s.playing, visible:current.visible, loading:current.loading, style:s.lyricStyle)
             guard next != clock || revision != current.revision else { return }
             var args: [String: Any] = ["state":next.message]
-            let replace = revision != current.revision || next.persona != clock?.persona
+            let replace = revision != current.revision || next.style != clock?.style
             if replace { args["rows"] = current.lines.map { $0.renderRow.webValue } }
             revision = current.revision
             clock = next

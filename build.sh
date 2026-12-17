@@ -36,7 +36,9 @@ xcrun clang++ -std=c++11 -fobjc-arc -target "$arch-apple-macosx13.0" -I"$mecab/i
 cp "$term_scratch/checkouts/SwiftTerm/LICENSE" "$package/Contents/Resources/Licenses/SwiftTerm.txt"
 cp Island.icns "$package/Contents/Resources/"
 mkdir -p "$package/Contents/Resources/LyricRenderer"
-cp WebLyrics/assets/{index.html,renderer.js,renderer.css,strip.css} "$package/Contents/Resources/LyricRenderer/"
+cp WebLyrics/assets/{index.html,renderer.js,renderer.css,strip.css} \
+    WebLyrics/assets/{fusion-pixel-12px-proportional-ja,MPLUSRounded1c-Black,PatuaOne-Regular,Anton-Regular,CreteRound-Italic}.ttf \
+    "$package/Contents/Resources/LyricRenderer/"
 cp WebLyrics/licenses/*.txt "$package/Contents/Resources/Licenses/"
 for lib in mediaremote-adapter OpenSoftLinking; do
     cp "Vendor/$lib/LICENSE" "$package/Contents/Resources/Licenses/$lib.txt"

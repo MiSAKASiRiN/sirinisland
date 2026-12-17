@@ -1,16 +1,19 @@
 (() => {
   // persona-lyrics.ts
   var segmenter = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+  function mainLeaves(main) {
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    const leaves = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest("rt, .lyric_player_rubyWord, .lyric_player_romanWord")) leaves.push(node);
+    }
+    return leaves;
+  }
   function decorateLyrics(main, words) {
     if (!main.querySelector(".scrap")) {
-      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-      const leaves = [];
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (!node.parentElement?.closest("rt, .lyric_player_rubyWord, .lyric_player_romanWord")) leaves.push(node);
-      }
       let index2 = 0;
-      for (const node of leaves) {
+      for (const node of mainLeaves(main)) {
         const pieces = document.createDocumentFragment();
         for (const { segment } of segmenter.segment(node.data)) {
           const seed = (index2++ * 37 + segment.codePointAt(0) * 13) % 997;
@@ -35,6 +38,72 @@
       }
       return width;
     });
+  }
+  var reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  var edgeSamples = [0, -1.1, 1.1, -0.75, 0.55, 0];
+  function edgeShift(elapsed) {
+    if (elapsed < 0) return 0;
+    const phase = elapsed % 1800 / 90;
+    const i = Math.floor(phase);
+    if (i >= edgeSamples.length - 1) return 0;
+    return edgeSamples[i] + (edgeSamples[i + 1] - edgeSamples[i]) * (phase - i);
+  }
+  function colorLyrics(main, words, timed, style) {
+    const tv = style === "television";
+    const inkClass = tv ? "tv-ink" : "pixel-ink";
+    if (style === "collage") {
+      for (const ink of main.querySelectorAll(".scrap")) {
+        ink.dataset.ink = ink.textContent;
+      }
+    } else if (!main.querySelector("." + inkClass)) {
+      for (const node of mainLeaves(main)) {
+        if (!node.data.trim()) continue;
+        const ink = document.createElement("i");
+        ink.className = inkClass;
+        ink.textContent = ink.dataset.ink = node.data;
+        node.replaceWith(ink);
+      }
+    }
+    const length = (text) => text.replace(/\s/g, "").length;
+    const spans = words.filter((w) => length(w.word) > 0);
+    let index = 0, offset = 0;
+    const parts = Array.from(main.querySelectorAll("[data-ink]"), (ink) => {
+      const word = spans[index] ?? words[words.length - 1];
+      const count = Math.max(1, length(word.word));
+      const duration = Math.max(1, word.endTime - word.startTime);
+      const start = word.startTime + duration * offset / count;
+      const size = length(ink.dataset.ink);
+      offset += size;
+      if (offset >= count) {
+        index++;
+        offset = 0;
+      }
+      return {
+        ink,
+        start,
+        duration: duration * size / count,
+        previous: -1,
+        shift: NaN,
+        onset: word.startTime + Math.min(400, duration * 0.2),
+        cycles: Math.max(1, Math.ceil((duration - 850) / 1800))
+      };
+    });
+    return (ms, playing) => {
+      for (const part of parts) {
+        const value = timed ? Math.round(Math.max(0, Math.min(1, (ms - part.start) / part.duration)) * 100) : 100;
+        if (part.previous !== value) {
+          part.ink.style.setProperty("--lyric-fill", value + "%");
+          part.previous = value;
+        }
+        if (!tv) continue;
+        const elapsed = ms - part.onset;
+        const shift = playing && !reduced.matches && elapsed < part.cycles * 1800 ? edgeShift(elapsed) : 0;
+        if (part.shift !== shift) {
+          part.ink.style.setProperty("--tv-shift", shift.toFixed(2) + "px");
+          part.shift = shift;
+        }
+      }
+    };
   }
 
   // horizontal-scroll.ts
@@ -4736,7 +4805,7 @@
     if (previousLayer) retire(previousLayer);
     previousLayer = void 0;
   }
-  var state = { persona: false, trackID: "", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
+  var state = { style: "standard", trackID: "", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
   var rows = [];
   var active = false;
   var frame = 0;
@@ -4758,14 +4827,17 @@
     fade.finished.then(() => instance.dispose(), () => instance.dispose());
   }
   var scroll;
+  var tune;
   function followLongLine(ms, syncClock = false) {
     if (scroll && ms >= scroll.row.startTime && ms < scroll.nextStart && scroll.hasContent()) {
+      tune?.(ms, active);
       if (syncClock) scroll.sync(ms, active);
       else scroll.updateEdges(ms);
       return;
     }
     scroll?.dispose();
     scroll = void 0;
+    tune = void 0;
     let lo = 0, hi = rows.length;
     while (lo < hi) {
       const mid = lo + hi >>> 1;
@@ -4785,7 +4857,11 @@
       main.replaceChildren(ruby);
     }
     if (!main.firstChild || !row.words.length) return;
-    const widths = state.persona ? decorateLyrics(main, row.words) : void 0;
+    const widths = state.style === "collage" ? decorateLyrics(main, row.words) : void 0;
+    if (state.style === "television" || row.timed && state.style !== "standard") {
+      tune = colorLyrics(main, row.words, row.timed, state.style);
+      tune(ms, active);
+    }
     if (widths) player.currentLyricGroups[index].mainLine.updateMaskImageSync();
     scroll = new HorizontalScroll(
       main,
@@ -4803,7 +4879,30 @@
     previous = now;
     frame = requestAnimationFrame(tick);
   }
+  var faces = {
+    standard: [],
+    pixel: ["12px IslandPixel"],
+    television: ["900 14px IslandRounded"],
+    collage: ["900 13px IslandRounded", "13px IslandSlab", "14px IslandCondensed", "italic 13px IslandItalic"]
+  };
+  var requested = /* @__PURE__ */ new Set();
+  var fontsReady;
   function sync(next, lines) {
+    const pending = faces[next.style].filter((font) => !requested.has(font));
+    if (pending.length) {
+      const loads = pending.map((font) => {
+        requested.add(font);
+        return document.fonts.load(font).catch((error) => console.warn(font, error));
+      });
+      fontsReady = Promise.all([fontsReady, ...loads]);
+    }
+    if (fontsReady) {
+      void fontsReady.then(() => applyState(next, lines));
+    } else {
+      applyState(next, lines);
+    }
+  }
+  function applyState(next, lines) {
     const ms = position(next);
     const seek = Math.abs(position(state) - ms) > 420 || next.visible !== state.visible;
     state = next;
@@ -4827,10 +4926,13 @@
       player.trackID = next.trackID;
       scroll?.dispose();
       scroll = void 0;
+      tune = void 0;
       rows = lines.map((line) => ({
         ...line,
         words: line.words.map((word) => ({ ...word, word: word.word.replace(/[\r\n\u000B\f\u0085\u2028\u2029]+/g, " ") }))
       }));
+      player.getElement().classList.toggle("tv-lyrics", next.style === "television");
+      player.getElement().classList.toggle("pixel-lyrics", next.style === "pixel");
       player.getElement().classList.toggle("has-translation", rows.some((row) => row.translatedLyric));
       player.getElement().classList.toggle("has-readings", rows.some((row) => row.words.some((word) => word.ruby?.length)));
       player.setLyricLines(rows.map((l) => ({ ...l, isBG: false, isDuet: false, translatedLyric: l.translatedLyric ?? "", romanLyric: "" })), ms);

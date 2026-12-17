@@ -19,7 +19,7 @@ struct RenderedLyricRow {
     var webValue: [String: Any] {
         [
             "words": words.map(\.webValue), "startTime": startTime, "endTime": endTime,
-            "translatedLyric": translatedLyric,
+            "translatedLyric": translatedLyric, "timed": timed,
         ]
     }
 }

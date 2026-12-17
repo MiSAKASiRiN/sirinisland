@@ -263,7 +263,11 @@ private struct AboutSettings: View {
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
                     Text("版本 \(version) (\(build))").font(.callout).foregroundStyle(.secondary)
                 }
-                if let controller = updates.controller { UpdateSettings(controller: controller) }
+                if let controller = updates.controller {
+                    UpdateSettings(controller: controller)
+                } else {
+                    LocalUpdateCheck()
+                }
                 Text("Designed by Sirin").padding(.top, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

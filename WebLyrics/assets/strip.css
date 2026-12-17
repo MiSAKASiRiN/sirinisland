@@ -1,9 +1,45 @@
+@font-face {
+    font-family: "IslandPixel";
+    src: url("fusion-pixel-12px-proportional-ja.ttf") format("truetype");
+    font-weight: 400;
+}
+@font-face {
+    font-family: "IslandRounded";
+    src: url("MPLUSRounded1c-Black.ttf") format("truetype");
+    font-weight: 900;
+}
+@font-face {
+    font-family: "IslandSlab";
+    src: url("PatuaOne-Regular.ttf") format("truetype");
+}
+@font-face {
+    font-family: "IslandCondensed";
+    src: url("Anton-Regular.ttf") format("truetype");
+}
+@font-face {
+    font-family: "IslandItalic";
+    src: url("CreteRound-Italic.ttf") format("truetype");
+    font-style: italic;
+}
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 body { font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: white; }
 #stage { position: absolute; width: 100%; height: 112px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 #stage .amll-lyric-player { --amll-lp-font-size: 14px; --lyric-line-padding-x: 4px; --amll-lp-hover-bg-color: transparent; }
 #stage .lyric_player_lyricMainLine { white-space: nowrap; width: max-content; font-weight: 700; }
 #stage .lyric_player_lyricMainLine :is(rt, .lyric_player_rubyWord, .lyric_player_romanWord) { font-weight: 600; }
+/* Keep the normal row pitch, annotations and subtitle font. */
+#stage .pixel-lyrics .lyric_player_lyricMainLine {
+    font: 400 12px/17px "IslandPixel", -apple-system, sans-serif;
+    color: #39b7ff;
+    -webkit-font-smoothing: none;
+}
+#stage .pixel-lyrics .lyric_player_lyricMainLine :is(rt, .lyric_player_rubyWord, .lyric_player_romanWord) {
+    font-family: -apple-system, sans-serif;
+    font-size: 7px;
+    color: white;
+    text-shadow: none;
+    -webkit-font-smoothing: auto;
+}
 #stage .lyric_player_lyricMainLine span { white-space: pre; }
 #stage .lyric_player_lyricSubLine { white-space: nowrap; overflow: hidden; }
 #stage .lyric_player_lyricSubLine > span { display: block; width: max-content; }
@@ -51,24 +87,24 @@ body { font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: 
     vertical-align: bottom;
     min-width: 7px;
     height: 17px;
-    font: 900 13px/17px -apple-system, sans-serif;
+    font: 900 13px/17px IslandRounded, sans-serif;
     text-align: center;
     white-space: pre;
 }
 #stage .scrap {
     padding-inline: 1.5px;
     color: black;
-    background: white;
+    background: #ff2a3f;
     clip-path: polygon(0 10%, 94% 4%, 100% 90%, 6% 96%);
 }
 #stage .scrap.dark {
-    color: white;
+    color: #ff2a3f;
     background: black;
-    box-shadow: inset 0 0 0 1.75px white;
+    box-shadow: inset 0 0 0 1.75px currentColor;
 }
-#stage .face-1 { font: bold 13px/17px Georgia, serif; }
-#stage .face-2 { font: 14px/17px HelveticaNeue-CondensedBlack, sans-serif; }
-#stage .face-3 { font: italic bold 13px/17px "Times New Roman", serif; }
+#stage .face-1 { font: 13px/17px IslandSlab, serif; }
+#stage .face-2 { font: 14px/17px IslandCondensed, sans-serif; }
+#stage .face-3 { font: italic 13px/17px IslandItalic, serif; }
 #stage .face-cjk { font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
     #stage .strip-current .scrap {
@@ -84,3 +120,41 @@ body { font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: 
     from { clip-path: polygon(0 4%, 89% 4%, 100% 84%, 0 96%); }
     to { clip-path: polygon(0 16%, 100% 4%, 100% 96%, 11% 96%); }
 }
+
+/* P4: rounded broadcast type. Color only the main ink inside AMLL's masks. */
+#stage .tv-lyrics .lyric_player_lyricMainLine { font: 900 14px/1.2 IslandRounded, sans-serif; }
+#stage .tv-lyrics .lyric_player_lyricMainLine :is(rt, .lyric_player_rubyWord, .lyric_player_romanWord) {
+    font-family: -apple-system, sans-serif;
+}
+#stage .tv-lyrics .strip-current .lyric_player_gradientMask { --dark-mask-alpha: 0.72; }
+#stage .tv-ink, #stage .pixel-ink {
+    position: relative;
+    display: inline-block;
+    white-space: pre;
+    font-style: normal;
+    color: white;
+}
+#stage .tv-ink {
+    transform: skewX(-6deg);
+    -webkit-text-stroke: 0.85px black;
+    paint-order: stroke fill;
+    text-shadow: calc(var(--tv-shift, 0px) - 1.8px) 0.5px #ff2445,
+                 calc(var(--tv-shift, 0px) + 1.8px) 0.5px #00b0ff;
+}
+/* AMLL controls brightness. Reveal the theme color inside the same word. */
+#stage .scrap[data-ink] { position: relative; background: white; }
+#stage .scrap.dark[data-ink] { color: white; background: black; }
+#stage :is(.tv-ink, .pixel-ink, .scrap)[data-ink]::after {
+    content: attr(data-ink);
+    position: absolute;
+    inset: 0;
+    clip-path: inset(0 calc(100% - var(--lyric-fill, 100%)) 0 0);
+}
+#stage .tv-ink::after { color: #ffe600; text-shadow: none; }
+#stage .pixel-ink::after { color: #39b7ff; }
+#stage .pixel-lyrics .lyric_player_lyricMainLine:has(.pixel-ink) { color: white; }
+#stage .pixel-lyrics .lyric_player_lyricMainLine, #stage .pixel-ink, #stage .pixel-ink::after {
+    text-shadow: 0.5px 0 currentColor, 0 0.5px currentColor, 0.5px 0.5px currentColor;
+}
+#stage .scrap::after { padding-inline: 1.5px; color: black; background: #ff2a3f; }
+#stage .scrap.dark::after { color: #ff2a3f; background: black; box-shadow: inset 0 0 0 1.75px currentColor; }

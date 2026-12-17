@@ -41,8 +41,7 @@ final class IslandCanvas: NSView {
     var onDrag: ((Bool) -> Void)?
     var onDrop: (([URL]) -> Void)?
     var progress: CGFloat = 0
-    var headerProgress: CGFloat { IslandMotion.fade((progress - 0.63) / 0.32) }
-    var compactMusic: CGFloat = 0
+    var crownContent = IslandMotion.Crown(expansion: 0, playback: 0)
     var departingLevels: [CGFloat]?
     var departingTint: NSColor?
     var resumeFrom: CGFloat?
@@ -110,20 +109,18 @@ final class IslandCanvas: NSView {
 
         let amber = NSColor(srgbRed: 1, green: 0.74, blue: 0.39, alpha: 1)
         let x = 23 + 2*progress, y = crown/2
-        let music = compactMusic
+        let music = crownContent.music
         if music > 0 { drawSpectrum(y:y, width:w, presence:music) }
         guard music < 1 else { return }
-        let idle = 1-music
-        let header = headerProgress
-        IslandLogo.idleImage.draw(in: CGRect(x: x-8, y: y-8, width: 16, height: 16),
-                                  from: .zero, operation: .sourceOver, fraction: idle * header, respectFlipped: true, hints: nil)
-
+        let header = crownContent.header
         if header > 0 {
+            IslandLogo.idleImage.draw(in: CGRect(x: x-8, y: y-8, width: 16, height: 16),
+                                      from: .zero, operation: .sourceOver, fraction: header, respectFlipped: true, hints: nil)
             drawText("SirinIsland", at: CGPoint(x: x+13,y:y), color: NSColor.lightGray.withAlphaComponent(header), size: 10)
             let time = Self.formatter.string(from: model.now)
             drawText(time, at: CGPoint(x:w-24,y:y), color: NSColor.lightGray.withAlphaComponent(header), size: 10, right: true)
         }
-        let accessory = idle*(1-header)
+        let accessory = crownContent.idle
         guard accessory > 0 else { return }
         if model.clock.phase == .running || model.clock.phase == .paused {
             drawText("\(Int(ceil(Double(model.remaining)/60)))′", at: CGPoint(x:w-15,y:y), color: amber.withAlphaComponent(accessory), size: 10, right: true)
@@ -348,7 +345,7 @@ final class IslandController {
             lyricPanel.animator().alphaValue = visible ? 1 : 0
         } completionHandler: { [weak self] in
             guard !visible, let self, self.visibilityRevision == revision else { return }
-            self.lyricPanel.present(below:self.panel,crown:self.displayed.crown,height:0)
+            self.lyricPanel.hide(below: self.panel)
             self.panel.orderOut(nil)
         }
         updateLayout()
@@ -571,6 +568,7 @@ final class IslandController {
         guard expanded != open else { return }
         hoveringCompactBody = false
         expanded = open
+        if !model.changingExpansion { model.changingExpansion = true }
         model.panelExpanded = open
         if !open {
             model.terminal.wantsFocus = false
@@ -602,9 +600,10 @@ final class IslandController {
         let began = ProcessInfo.processInfo.systemUptime
         var last = began
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let stripChange = !expanded && target.compactLyricHeight != displayed.compactLyricHeight
-        let spring = (playbackChange || stripChange) && !reduced
-        let duration = reduced ? 0.14 : (spring ? IslandMotion.compactDuration : IslandMotion.resizeDuration)
+        let changingExpansion = start.expansion != open
+        let spring = playbackChange && !changingExpansion && !reduced
+        let duration = reduced ? 0.14 : (changingExpansion ? IslandMotion.expansionDuration :
+            (spring ? IslandMotion.compactDuration : IslandMotion.resizeDuration))
         advanceLayout = { [weak self] in
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
@@ -613,6 +612,7 @@ final class IslandController {
                 self.stopLayoutClock()
                 self.velocity = nil
                 self.present(target)
+                if self.model.changingExpansion { self.model.changingExpansion = false }
                 if target.music == 0 {
                     self.model.departingCompactSong = nil
                 }
@@ -629,7 +629,8 @@ final class IslandController {
             // responses. A redirected gesture inherits the velocity of the last frame.
             let phase = 4.8 * t
             let decay = exp(-1.5 * phase)
-            let p = spring ? 1 - decay * (cos(phase) + 1.5 * sin(phase)) : IslandMotion.progress(t)
+            let eased = inherited == nil ? IslandMotion.progress(t) : IslandMotion.fade(t)
+            let p = spring ? 1 - decay * (cos(phase) + 1.5 * sin(phase)) : eased
             let carry = spring ? decay * sin(phase) * duration / 4.8 : elapsed * (1-t) * (1-t)
             var next = start.combining(target) { $0 + ($1-$0)*p }
             if let inherited, !reduced { next = next.combining(inherited) { $0+$1*carry } }
@@ -663,22 +664,41 @@ final class IslandController {
 
     private func present(_ layout: PanelLayout) {
         displayed = layout
-        panel.setFrame(layout.frame, display: false)
-        lyricPanel.present(below:panel,crown:layout.crown,height:layout.compactLyricHeight)
+        let expansion = min(1, max(0, layout.expansion))
+        let content = IslandMotion.Crown(expansion: expansion, playback: layout.music)
+        // The visible bottom is the sum of the body and its mouse-transparent
+        // extension. Keep the lyric row at full height during the first part
+        // of the handoff, borrowing that space from the growing body.
+        var frame = layout.frame
+        let extensionHeight = max(0, layout.compactLyricHeight)
+        let bodyHeight = max(0, frame.height - layout.crown)
+        // The strip's linear (1 - t) becomes (1 - t³) before it
+        // yields the bottom edge to the expanded footer.
+        let handoff = IslandMotion.fade((expansion - 0.41) / 0.27)
+        let heldHeight = extensionHeight * (1 + expansion + expansion * expansion)
+        let strip = min(extensionHeight + bodyHeight, heldHeight) * (1 - handoff)
+        frame.origin.y += strip - extensionHeight
+        frame.size.height -= strip - extensionHeight
+        panel.setFrame(frame, display: false)
+        let compactWidth = placement.frame(0, music: true).width
+        lyricPanel.present(below: panel, height: strip, expansion: expansion,
+                           fullHeight: compactStripHeight, compactWidth: compactWidth)
         canvas.crown = layout.crown
-        canvas.progress = min(1,max(0,layout.expansion))
-        let presence = IslandMotion.fade(layout.music) * (1-IslandMotion.fade((layout.expansion-0.04)/0.52))
+        canvas.progress = expansion
         canvas.musicPhase = layout.music
-        canvas.compactMusic = presence
-        idleIcon.frame = NSRect(x: 14 + 2 * canvas.progress, y: layout.crown / 2 - 9, width: 18, height: 18)
-        idleIcon.alphaValue = (1 - presence) * (1 - canvas.headerProgress)
-        idleIcon.isHidden = idleIcon.alphaValue < 0.001
+        canvas.crownContent = content
+        idleIcon.frame = NSRect(x: 14 + 2 * expansion, y: layout.crown / 2 - 9, width: 18, height: 18)
+        idleIcon.alphaValue = content.idle
+        idleIcon.isHidden = content.idle < 0.001
         let width = max(placement.wide, layout.frame.width)-14
-        host.frame = CGRect(x:(layout.frame.width-width)/2, y:layout.crown, width:width, height:layout.hostHeight)
-        host.alphaValue = IslandMotion.fade((layout.expansion-0.24)/0.72)
+        // Pin the expanded footer to the growing lower edge during its reveal.
+        // The flexible card above it absorbs the last part of the travel.
+        let hostHeight = max(layout.hostHeight - 42, min(layout.hostHeight, frame.height - layout.crown))
+        host.frame = CGRect(x:(frame.width-width)/2, y:layout.crown, width:width, height:hostHeight)
+        host.alphaValue = IslandMotion.fade((expansion - 0.18) / 0.73)
         host.isHidden = host.alphaValue < 0.001
-        compact.frame = CGRect(x:14+5*(1-presence),y:0,width:min(22,layout.crown-5)+86,height:layout.crown)
-        compact.alphaValue = presence
+        compact.frame = CGRect(x:14+5*(1-content.music),y:0,width:min(22,layout.crown-5)+86,height:layout.crown)
+        compact.alphaValue = content.music
         compact.isHidden = compact.alphaValue < 0.001
         canvas.needsDisplay = true
     }

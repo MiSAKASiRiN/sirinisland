@@ -17,6 +17,7 @@ private final class Ink {
 }
 
 private final class GlyphCache {
+    private static let pixelBlue = NSColor(srgbRed: 57 / 255, green: 183 / 255, blue: 1, alpha: 1)
     let scale: CGFloat
     private let cache = NSCache<NSString, Ink>()
 
@@ -25,14 +26,26 @@ private final class GlyphCache {
         cache.totalCostLimit = 8 * 1024 * 1024
     }
 
-    func ink(_ string: String, size: CGFloat, scrap: PersonaScrap? = nil) -> Ink {
-        let font = scrap?.font ?? NSFont.systemFont(ofSize: size, weight: size == 14 ? .bold : .semibold)
-        let color = scrap?.dark == false ? NSColor.black : NSColor.white
-        let key = "\(font.fontName):\(font.pointSize):\(scrap?.dark == false):\(string)" as NSString
+    func ink(_ string: String, size: CGFloat, style: PersonaLyricStyle = .standard,
+             scrap: PersonaScrap? = nil, highlighted: Bool = false) -> Ink {
+        let themed = style == .television ? PersonaFonts.rounded : (style == .pixel ? PersonaFonts.pixel : nil)
+        let font = scrap?.font ?? themed ?? NSFont.systemFont(ofSize: size, weight: size == 14 ? .bold : .semibold)
+        let color: NSColor
+        if let scrap { color = scrap.dark ? (highlighted ? PersonaScrap.red : .white) : .black }
+        else { color = style == .pixel && highlighted ? Self.pixelBlue : .white }
+        let key = "\(style.rawValue):\(highlighted):\(font.fontName):\(font.pointSize):\(scrap?.dark == false):\(string)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
-        let line = CTLineCreateWithAttributedString(text)
+        let line: CTLine
+        if style == .television {
+            let fromContext = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+            line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font, fromContext: true]))
+        } else {
+            line = CTLineCreateWithAttributedString(text)
+        }
         let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+        // Keep half-point dots representable on external 1x screens, too.
+        let scale = style == .pixel ? max(2, self.scale) : self.scale
         let width = max(1, Int(ceil((advance + 4) * scale)))
         let height = Int(ceil((font.ascender - font.descender + 4) * scale))
         var image: CGImage?
@@ -43,8 +56,20 @@ private final class GlyphCache {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         {
             ctx.scaleBy(x: scale, y: scale)
+            if style == .pixel { ctx.setShouldAntialias(false) }
             ctx.textPosition = CGPoint(x: 2, y: 2 - font.descender)
-            CTLineDraw(line, ctx)
+            if style == .television {
+                PersonaTV.draw(line, in: ctx, highlighted: highlighted)
+            } else {
+                CTLineDraw(line, ctx)
+                if style == .pixel {
+                    // Add half a point to horizontal and vertical strokes on the dot grid.
+                    for (dx, dy) in [(0.5, 0.0), (0.0, -0.5), (0.5, -0.5)] {
+                        ctx.textPosition = CGPoint(x: 2 + dx, y: 2 - font.descender + dy)
+                        CTLineDraw(line, ctx)
+                    }
+                }
+            }
             image = ctx.makeImage()
         }
         let result = Ink(
@@ -101,7 +126,7 @@ final class NativeLyricView: NSView {
     private var revision: Int?
     private var size = CGSize.zero
     private var visible = false
-    private var persona = false
+    private var style = PersonaLyricStyle.standard
     private var reduced = false
     private var running = false
     private var holdingOutgoing = false
@@ -177,9 +202,9 @@ final class NativeLyricView: NSView {
         let displayedTime = scene.convertTime(CACurrentMediaTime(), from: nil)
         let changedTrack = trackID != song.trackID
         let changedData = changedTrack || self.revision != revision
-        let nextPersona = song.usesPersonaLyrics
-        let changedMotion = self.reduced != reduced || persona != nextPersona
-        persona = nextPersona
+        let nextStyle = song.lyricStyle
+        let changedMotion = self.reduced != reduced || style != nextStyle
+        style = nextStyle
         self.reduced = reduced
         var fade = false
         if changedData {
@@ -252,8 +277,8 @@ final class NativeLyricView: NSView {
             let segment = segments[i]
             let node: CALayer
             if let cue = segment.cue {
-                node = makeRow(cue.renderRow)
                 let next = segments.indices.contains(i + 1) ? segments[i + 1] : nil
+                node = makeRow(cue.renderRow)
                 let departure = next?.start ?? segment.end
                 if !running && i == current && time < departure {
                     // A paused seek lands on a single sharp, centered lyric.
@@ -317,27 +342,29 @@ final class NativeLyricView: NSView {
         let root = CALayer()
         root.frame = bounds
         let start = Double(row.startTime) / 1000
+        let collage = style == .collage
+        let tv = style == .television
         let emphasisSpans = sustainedSpans(in: row)
         var widths = [0.0]
         var characterIndex = 0
         let metrics = row.words.enumerated().map { i, w in
             var pieces: [(ink: Ink, scrap: PersonaScrap?, width: Double)] = []
-            let split = persona || (!reduced && emphasisSpans[i] != nil)
+            let split = collage || (!reduced && emphasisSpans[i] != nil)
             if split {
                 for ch in w.text {
-                    let scrap = persona && !ch.isWhitespace ? PersonaScrap(ch, index: characterIndex) : nil
-                    let ink = glyphs.ink(String(ch), size: 14, scrap: scrap)
-                    let width = persona ? (ch.isWhitespace ? 7 : max(7, ink.advance + 3)) : ink.advance
+                    let scrap = collage && !ch.isWhitespace ? PersonaScrap(ch, index: characterIndex) : nil
+                    let ink = glyphs.ink(String(ch), size: 14, style: style, scrap: scrap, highlighted: style != .standard && !row.timed)
+                    let width = collage ? (ch.isWhitespace ? 7 : max(7, ink.advance + 3)) : ink.advance
                     pieces.append((ink, scrap, width))
                     characterIndex += 1
                 }
             } else {
-                let ink = glyphs.ink(w.text, size: 14)
+                let ink = glyphs.ink(w.text, size: 14, style: style, highlighted: style != .standard && !row.timed)
                 pieces.append((ink, nil, ink.advance))
             }
             // Use the actual paper widths for both scrolling and the word highlight.
-            let baseWidth = split && !persona
-                ? glyphs.ink(w.text, size: 14).advance
+            let baseWidth = split && !collage
+                ? glyphs.ink(w.text, size: 14, style: style).advance
                 : pieces.reduce(0.0) { $0 + $1.width }
             let ruby = w.reading.map { glyphs.ink($0, size: 7) }
             let advance = max(baseWidth, ruby?.advance ?? 0)
@@ -371,8 +398,17 @@ final class NativeLyricView: NSView {
                 if let ruby { l.addSublayer(glyphs.layer(ruby, x: (advance - ruby.advance) / 2, y: y + 17)) }
                 var x = (advance - baseWidth) / 2
                 for (j, piece) in pieces.enumerated() {
-                    let ink = glyphs.layer(piece.ink, x: x, y: y)
-                    let char = piece.scrap?.layer(ink: ink, x: x, y: y, width: piece.width, reduced: reduced) ?? ink
+                    let face = style != .standard && l === bright
+                        ? glyphs.ink(piece.ink.text.string, size: 14, style: style, scrap: piece.scrap, highlighted: true)
+                        : piece.ink
+                    let ink = glyphs.layer(face, x: x, y: tv ? y - 1 : y)
+                    let char: CALayer
+                    if tv && l === muted && piece.ink.text.string.contains(where: { !$0.isWhitespace }) {
+                        char = PersonaTV.edged(ink, start: t, duration: d, moving: running && !reduced)
+                    } else {
+                        char = piece.scrap?.layer(ink: ink, x: x, y: y, width: piece.width,
+                            highlighted: !row.timed || l === bright, reduced: reduced) ?? ink
+                    }
                     l.addSublayer(char)
                     x += piece.width
                     guard !reduced, let span = emphasisSpans[i] else { continue }
@@ -393,7 +429,7 @@ final class NativeLyricView: NSView {
                     frames(char, "transform.translation.y", start: onset - 0.4, duration: du * 1.4, samples: 32) {
                         0.7 * sin($0 * .pi)
                     }
-                    if piece.ink.text.string.first?.isWhitespace == false {
+                    if !tv && piece.ink.text.string.first?.isWhitespace == false {
                         char.shadowColor = NSColor.white.cgColor
                         char.shadowOffset = .zero
                         char.shadowRadius = max(1, min(4.2, glow * 4.2))
@@ -404,7 +440,7 @@ final class NativeLyricView: NSView {
                 }
             }
             guard row.timed else { continue }
-            muted.opacity = 0.55
+            muted.opacity = tv ? 0.72 : 0.55
             let feather = 14.0
             let mask = CAGradientLayer()
             let width = 2 * advance + feather

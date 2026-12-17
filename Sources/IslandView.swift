@@ -101,7 +101,7 @@ struct IslandContent: View {
                             .animation(IslandMotion.settle(0.42, reduced: reduced), value: m.pinned)
                         }.transition(IslandMotion.Surface.footer.transition(reduced: reduced))
                     } else {
-                        LyricStrip(song: m.song, lyrics: m.lyrics, visible: m.panelExpanded, renderer: m.lyricRenderer)
+                        LyricStrip(song: m.song, lyrics: m.lyrics, visible: m.showsExpandedMedia, renderer: m.lyricRenderer)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .transition(IslandMotion.Surface.footer.transition(reduced: reduced))
                     }
@@ -126,8 +126,13 @@ struct IslandContent: View {
     @ViewBuilder private var card: some View {
         switch m.tab {
         case .music:
-            MusicCard(song:m.song, openingCover:m.openingCover, coverViewRevision:m.coverViewRevision,
-                      meter:m.meter, expanded:m.panelExpanded) { m.toggleMusic?() }
+            GeometryReader { space in
+                let scale = reduced ? 1 : min(1, max(0.5, space.size.height / 105))
+                MusicCard(song:m.song, openingCover:m.openingCover, coverViewRevision:m.coverViewRevision,
+                          meter:m.meter, expanded:m.showsExpandedMedia) { m.toggleMusic?() }
+                    .frame(width: space.size.width / scale)
+                    .scaleEffect(scale, anchor: .topLeading)
+            }
         case .focus: focus
         case .shelf: shelf
         case .terminal: IslandTerminalPane(terminal: m.terminal, active: m.panelExpanded)

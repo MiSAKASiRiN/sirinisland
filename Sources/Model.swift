@@ -140,6 +140,10 @@ final class IslandModel: ObservableObject {
         openingCover = nil
     }
     @Published var panelExpanded = false
+    // A target change alone must not reset a marquee or clear outgoing lyric layers.
+    @Published var changingExpansion = false
+    var showsExpandedMedia: Bool { panelExpanded || changingExpansion }
+    var showsCompactMedia: Bool { !panelExpanded || changingExpansion }
     @Published var showFooterMenu = false
     @Published var footerEvent: FooterEvent?
     @Published var volumeKeysActive = false

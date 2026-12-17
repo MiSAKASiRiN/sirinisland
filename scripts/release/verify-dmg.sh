@@ -8,6 +8,9 @@ mount=$(mktemp -d)
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$DMG"
 trap 'hdiutil detach -quiet "$mount"; rmdir "$mount"' EXIT
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
+[[ -s "$mount/.DS_Store" && -s "$mount/.background.tiff" ]]
+[[ "$(GetFileInfo -a "$mount")" == *C* ]]
+cmp "$mount/.VolumeIcon.icns" "$app/Contents/Resources/Island.icns"
 codesign --verify --deep --strict "$mount/SirinIsland.app"
 xcrun stapler validate "$mount/SirinIsland.app"
 diff -qr --no-dereference "$app" "$mount/SirinIsland.app"

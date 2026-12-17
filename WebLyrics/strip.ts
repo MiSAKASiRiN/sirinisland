@@ -1,4 +1,4 @@
-import { decorateLyrics } from "./persona-lyrics";
+import { decorateLyrics, colorLyrics } from "./persona-lyrics";
 import { HorizontalScroll } from "./horizontal-scroll";
 import { DomLyricPlayer } from "amll-engine";
 import styles from "amll-styles";
@@ -104,9 +104,9 @@ function releasePrevious() {
 }
 
 type Word = { word: string; startTime: number; endTime: number; ruby?: { word: string }[] };
-type Line = { words: Word[]; startTime: number; endTime: number; translatedLyric?: string };
-type State = { persona: boolean; trackID: string; anchor: number; elapsed: number; playing: boolean; visible: boolean; loading: boolean; fadeMS: number };
-let state: State = { persona:false, trackID:"", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
+type Line = { words: Word[]; timed: boolean; startTime: number; endTime: number; translatedLyric?: string };
+type State = { style: "standard" | "collage" | "pixel" | "television"; trackID: string; anchor: number; elapsed: number; playing: boolean; visible: boolean; loading: boolean; fadeMS: number };
+let state: State = { style:"standard", trackID:"", anchor: 0, elapsed: 0, playing: false, visible: false, loading: false, fadeMS: 340 };
 let rows: Line[] = [];
 let active = false, frame = 0, previous = 0;
 const position = (s: State) => Math.max(0, s.elapsed + (s.playing ? Date.now() - s.anchor : 0));
@@ -129,14 +129,17 @@ function retire(instance: IslandLyricPlayer) {
 }
 
 let scroll: HorizontalScroll | undefined;
+let tune: ((ms: number, playing: boolean) => void) | undefined;
 function followLongLine(ms: number, syncClock = false) {
     if (scroll && ms >= scroll.row.startTime && ms < scroll.nextStart && scroll.hasContent()) {
+        tune?.(ms, active);
         if (syncClock) scroll.sync(ms, active);
         else scroll.updateEdges(ms);
         return;
     }
     scroll?.dispose();
     scroll = undefined;
+    tune = undefined;
     let lo = 0, hi = rows.length;
     while (lo < hi) {
         const mid = (lo + hi) >>> 1;
@@ -156,7 +159,11 @@ function followLongLine(ms: number, syncClock = false) {
         main.replaceChildren(ruby);
     }
     if (!main.firstChild || !row.words.length) return;
-    const widths = state.persona ? decorateLyrics(main, row.words) : undefined;
+    const widths = state.style === "collage" ? decorateLyrics(main, row.words) : undefined;
+    if (state.style === "television" || (row.timed && state.style !== "standard")) {
+        tune = colorLyrics(main, row.words, row.timed, state.style);
+        tune(ms, active);
+    }
     if (widths) player.currentLyricGroups[index].mainLine.updateMaskImageSync();
     scroll = new HorizontalScroll(main, row, rows[index + 1]?.startTime ?? Infinity,
         () => ({ms:position(state), running:active}), widths);
@@ -169,7 +176,32 @@ function tick(now: number) {
     previous = now;
     frame = requestAnimationFrame(tick);
 }
+// Load each face before measuring its first line. Chain style switches so
+// a slow font load cannot replay a previous track after a quick skip.
+const faces = {
+    standard: [],
+    pixel: ["12px IslandPixel"],
+    television: ["900 14px IslandRounded"],
+    collage: ["900 13px IslandRounded", "13px IslandSlab", "14px IslandCondensed", "italic 13px IslandItalic"]
+};
+const requested = new Set<string>();
+let fontsReady: Promise<unknown> | undefined;
 function sync(next: State, lines?: Line[]) {
+    const pending = faces[next.style].filter(font => !requested.has(font));
+    if (pending.length) {
+        const loads = pending.map(font => {
+            requested.add(font);
+            return document.fonts.load(font).catch(error => console.warn(font, error));
+        });
+        fontsReady = Promise.all([fontsReady, ...loads]);
+    }
+    if (fontsReady) {
+        void fontsReady.then(() => applyState(next, lines));
+    } else {
+        applyState(next, lines);
+    }
+}
+function applyState(next: State, lines?: Line[]) {
     const ms = position(next);
     const seek = Math.abs(position(state) - ms) > 420 || next.visible !== state.visible;
     state = next;
@@ -193,10 +225,13 @@ function sync(next: State, lines?: Line[]) {
         player.trackID = next.trackID;
         scroll?.dispose();
         scroll = undefined;
+        tune = undefined;
         rows = lines.map(line => ({
             ...line,
             words: line.words.map(word => ({...word, word: word.word.replace(/[\r\n\u000B\f\u0085\u2028\u2029]+/g, " ")}))
         }));
+        player.getElement().classList.toggle("tv-lyrics", next.style === "television");
+        player.getElement().classList.toggle("pixel-lyrics", next.style === "pixel");
         player.getElement().classList.toggle("has-translation", rows.some(row => row.translatedLyric));
         player.getElement().classList.toggle("has-readings", rows.some(row => row.words.some(word => word.ruby?.length)));
         player.setLyricLines(rows.map(l => ({...l, isBG:false, isDuet:false, translatedLyric:l.translatedLyric ?? "", romanLyric:""})), ms);
